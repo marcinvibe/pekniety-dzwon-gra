@@ -5,12 +5,15 @@ import { KEYS } from './graph.js';
 import { G, S, mod, points, recalc, need, power, save, cls, allSlots, dropSlot, putSlot, encode, decode } from './state.js';
 import { cds, dash, maxDash, dashCd, bar } from './skills.js';
 import { icon } from './models.js';
+import { portrait } from './outfit.js';
 import { openEditor } from './editor.js';
-import { BAG } from './loot.js';
+import { BAG, STASH } from './loot.js';
 import { clamp, pick, rnd } from './util.js';
 const $ = id => document.getElementById(id), svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="currentColor" fill-rule="evenodd"/></svg>`;
-const ctx = $('over').getContext('2d'), nums = [], v = new THREE.Vector3(), GAMBLE = 25, PANELS = ['tree', 'inv', 'boon', 'end', 'menu', 'pause'];
-let open = null, sayT = 0, sel = null, manaT = -9, sig = '', ask = -1;
+const ctx = $('over').getContext('2d'), nums = [], v = new THREE.Vector3(), PANELS = ['tree', 'inv', 'chest', 'boon', 'end', 'menu', 'pause'];
+// Losowanie za pyl: [napis, koszt, miejsce, najnizsza rzadkosc]
+const LUCK = [['Cokolwiek', 25, null, 1], ['Broń', 40, 'wand', 1], ['Druga ręka', 40, 'off', 1], ['Głowa', 40, 'helm', 1], ['Tułów', 40, 'robe', 1], ['Dłonie', 40, 'gloves', 1], ['Pas', 40, 'belt', 1], ['Stopy', 40, 'boots', 1], ['Amulet', 40, 'amulet', 1], ['Pierścień', 40, 'ring', 1], ['Co najmniej rzadki', 150, null, 2]];
+let turn = .35, near = 0, dragX = null, scrapping = false, sure = 0, won = null, open = null, sayT = 0, sel = null, manaT = -9, sig = '', ask = -1;
 const proj = (x, y, z) => { v.set(x, y, z).project(G.camera); return [(v.x * .5 + .5) * innerWidth, (.5 - v.y * .5) * innerHeight]; };
 const mods = m => Object.entries(m).map(([k, n]) => `<li>${text(k, n)}</li>`).join(''), war = () => S.cls === 'war';
 const DASH = 'M2 6h9M1 12h8M3 18h8M12 4l9 8-9 8 3-8z', FLASK = 'M9 2h6v2l-1 1v4l5 9a3 3 0 0 1-3 4H8a3 3 0 0 1-3-4l5-9V5L9 4z';
@@ -21,21 +24,39 @@ export const ui = {
   noMana() { if (G.time - manaT > 4 && sayT <= 0) { manaT = G.time; this.say(cls().noRes); } },
   get open() { return open; },
   toggle(p) { if (['boon', 'end', 'menu'].includes(open)) return; this.show(open === p ? null : p); },
-  show(p) { open = p; for (const k of PANELS) $(k).hidden = k !== p; document.body.classList.toggle('inmenu', p === 'menu'); G.paused = !!p && p !== 'menu'; $('tip').hidden = true; if (p === 'tree') openEditor(); if (p === 'inv') this.inv(); if (p === 'menu') this.menu(); if (p === 'pause') { $('code').value = ''; $('pmsg').textContent = 'Gra zapisuje się sama po każdej zmianie i na początku każdej fali.'; } },
+  show(p) { open = p; for (const k of PANELS) $(k).hidden = k !== p; document.body.classList.toggle('inmenu', p === 'menu'); G.paused = !!p && p !== 'menu'; $('tip').hidden = true; if (p === 'tree') openEditor(); sure = 0; won = null; if (p === 'inv') this.inv(); if (p === 'chest') this.chest(); if (p === 'menu') this.menu(); if (p === 'pause') { $('code').value = ''; $('pmsg').textContent = 'Gra zapisuje się sama po każdej zmianie i na początku każdej fali.'; } },
   menu() {
     $('slots').innerHTML = allSlots().map((c, i) => c ? `<div class="slot"><div><h3>${CLS[c.cls].who}, ${CLS[c.cls].n.toLowerCase()}</h3><p>Poziom ${c.lvl}. ${c.run ? `Run trwa: fala ${c.run.wave}` : `Najlepsza fala: ${c.best}`}</p></div><button id="go-${i}" class="hot">${c.run ? 'Wróć do walki' : 'Graj'}</button><button id="rm-${i}">${ask === i ? 'Na pewno usunąć?' : 'Usuń'}</button></div>` : `<div class="slot empty"><p>Wolne miejsce ${i + 1}</p>${Object.keys(CLS).map(k => `<button id="new-${i}-${k}"><b>${CLS[k].n}</b><small>${CLS[k].d}</small></button>`).join('')}</div>`).join('');
     allSlots().forEach((c, i) => { if (c) { $('go-' + i).onclick = () => { ask = -1; G.start(i); }; $('rm-' + i).onclick = () => { if (ask === i) { dropSlot(i); ask = -1; } else ask = i; this.menu(); }; } else for (const k in CLS) $(`new-${i}-${k}`).onclick = () => G.start(i, k); });
   },
   img: it => `<img src="${icon(it, war())}" alt="" width="52" height="52" draggable="false">`,
   card(it, head = '') { let s = ''; if (it.set) { const d = SETS[it.set], n = setCount(S.eq, it.set); s = `<p class="c4">${d.n} (${n}/${d.p.length})</p><ul class="dim">${d.p.map(p => `<li class="${Object.values(S.eq).some(q => q?.name === p[1]) ? 'c4' : ''}">${p[1]}</li>`).join('')}</ul>${Object.entries(d.b).map(([k, m]) => `<ul class="${n >= k ? 'c4' : 'dim'}"><li>Za ${k} części:</li>${mods(m)}</ul>`).join('')}`; } return `${head}<div class="ihead">${this.img(it)}<div><h4 class="c${it.rar}">${it.name}</h4><p class="dim">${it.base}, ${RAR[it.rar][0].toLowerCase()}, poziom ${it.ilvl}</p></div></div><ul>${mods(it.mods)}</ul>${s}`; },
+  cell(it, id, label) { return `<button id="${id}" class="cell ${it ? 'r' + it.rar : 'none'}" aria-label="${it ? it.name : label || 'Puste'}">${it ? this.img(it) : ''}</button>`; },
+  hook(b, f, scrap, tip) { b.onclick = () => scrapping && scrap ? scrap() : f(); b.oncontextmenu = () => scrap?.(); b.onmouseenter = b.onfocus = tip; b.onmouseleave = b.onblur = () => { $('tip').hidden = true; sure = 0; }; },
+  scrap(b, it, gone) { // unikaty i zestawy wymagaja drugiego klikniecia
+    if (it.rar > 2 && sure !== it.id) { sure = it.id; this.tip(b, `<h4 class="c${it.rar}">${it.name}</h4><p><b>Kliknij jeszcze raz, żeby rozłożyć na ${this.worth(it)} pyłu.</b></p><p class="dim">Tego nie da się cofnąć.</p>`); return; }
+    sure = 0; S.dust += this.worth(it); gone(); G.snd.crush(); this.redo();
+  },
+  redo() { recalc(); save(); open === 'chest' ? this.chest() : this.inv(); $('tip').hidden = true; },
+  modes() { for (const b of document.querySelectorAll('.scrapb')) { b.textContent = scrapping ? 'Rozkładanie: klikaj przedmioty' : 'Rozkładaj na pył'; b.classList.toggle('hot', scrapping); b.setAttribute('aria-pressed', scrapping); } },
+  luck(slot, cost, floor) {
+    if (S.dust < cost || S.bag.length >= BAG && S.stash.length >= STASH) return null; let it, n = 0; do it = makeItem(S.cls, Math.max(1, S.best) + Math.floor(S.lvl / 3), mod('mf') + 60, floor); while (slot && it.slot !== slot && ++n < 3000);
+    S.dust -= cost; (S.bag.length < BAG ? S.bag : S.stash).push(it); G.snd.loot(it.rar); return it;
+  },
+  chest() {
+    const move = (from, to, max, i) => { if (to.length >= max) { $('cmsg').textContent = to === S.bag ? 'Plecak jest pełny.' : 'Skrzynia jest pełna.'; return; } to.push(from.splice(i, 1)[0]); G.snd.loot(0); $('cmsg').textContent = ''; this.redo(); };
+    const grid = (box, list, max, id, to, tmax, verb) => { $(box).innerHTML = Array.from({ length: max }, (_, i) => this.cell(list[i], id + i)).join(''); list.forEach((it, i) => { const b = $(id + i); this.hook(b, () => move(list, to, tmax, i), () => this.scrap(b, it, () => list.splice(i, 1)), () => this.tip(b, this.card(it) + `<p class="dim">Klik: ${verb}. Prawy przycisk: rozłóż na ${this.worth(it)} pyłu.</p>`)); }); };
+    grid('stash', S.stash, STASH, 'k-', S.bag, BAG, 'weź do plecaka'); grid('cbag', S.bag, BAG, 'p-', S.stash, STASH, 'schowaj w skrzyni'); $('cs').textContent = `W skrzyni (${S.stash.length}/${STASH})`; $('cb').textContent = `W plecaku (${S.bag.length}/${BAG})`; $('cdust').textContent = `Masz ${S.dust} pyłu`; this.modes();
+    $('lucks').innerHTML = LUCK.map(([n, c], i) => `<button id="l-${i}" ${S.dust < c ? 'disabled' : ''}>${n}<small>${c} pyłu</small></button>`).join(''); LUCK.forEach(([, c, s, f], i) => $('l-' + i).onclick = () => { const it = this.luck(s, c, f); if (it) { won = it; this.redo(); $('l-' + i).focus(); } }); $('won').innerHTML = won ? this.card(won) : '<p class="dim">Tu zobaczysz wylosowany przedmiot. Trafi do plecaka.</p>';
+  },
   inv() {
-    const cell = (it, id, label) => `<button id="${id}" class="cell ${it ? 'r' + it.rar : 'none'}" aria-label="${it ? it.name : label || 'Puste'}">${it ? this.img(it) : ''}</button>`;
-    $('worn').innerHTML = Object.keys(SLOTS).map(k => `<div>${cell(S.eq[k], 'e-' + k, SLOTS[k])}<span>${SLOTS[k]}</span></div>`).join(''); $('bag').innerHTML = Array.from({ length: BAG }, (_, i) => cell(S.bag[i], 'b-' + i)).join('');
-    const h = G.vit; $('stats').innerHTML = [['Poziom', S.lvl], ['Życie', Math.round(h.maxLife)], [cls().bar, Math.round(h.maxMana)], ['Moc', Math.round(power())], ['Pancerz', mod('armor')], ['Krytyk', 5 + mod('crit') + '%'], ['Szybkość ' + cls().act, (mod('cast') < 0 ? '' : '+') + mod('cast') + '%'], ['Szczęście do łupów', '+' + mod('mf') + '%'], ['Opiłki', S.dust]].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join(''); $('gamble').disabled = S.dust < GAMBLE; $('gamble').textContent = `Kuj w ciemno (${GAMBLE} opiłków)`;
-    const where = it => it.slot === 'ring' ? (!S.eq.ring ? 'ring' : !S.eq.ring2 ? 'ring2' : 'ring') : it.slot, hook = (b, f, r, tip) => { b.onclick = f; b.oncontextmenu = r; b.onmouseenter = b.onfocus = tip; b.onmouseleave = b.onblur = () => $('tip').hidden = true; }, re = () => { recalc(); save(); this.inv(); $('tip').hidden = true; };
-    S.bag.forEach((it, i) => hook($('b-' + i), () => { const w = where(it), old = S.eq[w]; S.eq[w] = it; S.bag.splice(i, 1); if (old) S.bag.splice(i, 0, old); G.snd.loot(0); re(); }, () => { S.dust += this.worth(it); S.bag.splice(i, 1); re(); },
-      () => { const o = S.eq[where(it)]; this.tip($('b-' + i), this.card(it) + (o ? `<hr>${this.card(o, '<p class="dim">Teraz nosisz:</p>')}` : '') + `<p class="dim">Klik: załóż. Prawy przycisk: przetop na ${this.worth(it)} opiłków.</p>`); }));
-    for (const k in SLOTS) if (S.eq[k]) hook($('e-' + k), () => { if (S.bag.length >= BAG) return; S.bag.push(S.eq[k]); delete S.eq[k]; re(); }, null, () => this.tip($('e-' + k), this.card(S.eq[k]) + '<p class="dim">Klik: zdejmij.</p>'));
+    const cell = (it, id, label) => `<button id="${id}" class="cell ${it ? 'r' + it.rar : 'none'}" aria-label="${it ? it.name : label || 'Puste'}">${it ? this.img(it) : label || ''}</button>`;
+    for (const [box, l] of [['wornl', ['helm', 'robe', 'gloves', 'belt', 'boots']], ['wornr', ['amulet', 'ring', 'ring2', 'wand', 'off']]]) $(box).innerHTML = l.map(k => cell(S.eq[k], 'e-' + k, SLOTS[k])).join(''); $('who').textContent = `${cls().who}, poziom ${S.lvl}`; $('bag').innerHTML = Array.from({ length: BAG }, (_, i) => cell(S.bag[i], 'b-' + i)).join('');
+    const h = G.vit; $('stats').innerHTML = [['Poziom', S.lvl], ['Życie', Math.round(h.maxLife)], [cls().bar, Math.round(h.maxMana)], ['Moc', Math.round(power())], ['Pancerz', mod('armor')], ['Krytyk', 5 + mod('crit') + '%'], ['Szybkość ' + cls().act, (mod('cast') < 0 ? '' : '+') + mod('cast') + '%'], ['Szczęście do łupów', '+' + mod('mf') + '%'], ['Pył', S.dust]].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join(''); $('gamble').disabled = S.dust < 25 || S.bag.length >= BAG; $('gamble').textContent = 'Losuj przedmiot (25 pyłu)'; this.modes();
+    const where = it => it.slot === 'ring' ? (!S.eq.ring ? 'ring' : !S.eq.ring2 ? 'ring2' : 'ring') : it.slot, hook = (...a) => this.hook(...a), re = () => this.redo();
+    S.bag.forEach((it, i) => hook($('b-' + i), () => { const w = where(it), old = S.eq[w]; S.eq[w] = it; S.bag.splice(i, 1); if (old) S.bag.splice(i, 0, old); G.snd.loot(0); re(); }, () => this.scrap($('b-' + i), it, () => S.bag.splice(i, 1)),
+      () => { const o = S.eq[where(it)]; this.tip($('b-' + i), this.card(it) + (o ? `<hr>${this.card(o, '<p class="dim">Teraz nosisz:</p>')}` : '') + `<p class="dim">Klik: załóż. Prawy przycisk: rozłóż na ${this.worth(it)} pyłu.</p>`); }));
+    for (const k in SLOTS) if (S.eq[k]) hook($('e-' + k), () => { if (S.bag.length >= BAG) return; S.bag.push(S.eq[k]); delete S.eq[k]; re(); }, () => this.scrap($('e-' + k), S.eq[k], () => delete S.eq[k]), () => this.tip($('e-' + k), this.card(S.eq[k]) + `<p class="dim">Klik: zdejmij. Prawy przycisk: rozłóż na ${this.worth(S.eq[k])} pyłu.</p>`));
   },
   worth: it => [1, 4, 12, 30, 30][it.rar] + Math.floor(it.ilvl / 4),
   tip(b, html) { const t = $('tip'), r = b.getBoundingClientRect(); t.innerHTML = html; t.hidden = false; const w = t.offsetWidth, h = t.offsetHeight; t.style.left = clamp(r.right + 10 + w > innerWidth ? r.left - w - 10 : r.right + 10, 8, Math.max(8, innerWidth - w - 8)) + 'px'; t.style.top = clamp(r.top - 20, 8, Math.max(8, innerHeight - h - 8)) + 'px'; },
@@ -45,6 +66,7 @@ export const ui = {
   },
   pickBoon(i) { sel?.(i); },
   end(r) { $('ehead').textContent = `${cls().who} pada`; $('etext').innerHTML = `<dl><dt>Fala</dt><dd>${r.wave}</dd><dt>Najlepsza fala</dt><dd>${S.best}</dd><dt>Pokonane potwory</dt><dd>${r.kills}</dd><dt>Czas</dt><dd>${Math.floor(r.time / 60)}:${String(Math.floor(r.time % 60)).padStart(2, '0')}</dd></dl><p>Dary przepadają. Poziom, węzły i przedmioty zostają.</p>`; this.show('end'); $('again').focus(); },
+  look(dt) { if (open === 'inv') portrait($('look'), G.hero, G.scene, dt, turn, near); },
   hud(dt) {
     if (sayT > 0) { sayT -= dt; if (sayT <= 0) $('say').className = ''; } const W = innerWidth, H = innerHeight, c = $('over'); if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } ctx.clearRect(0, 0, W, H); if (open === 'menu') return;
     const h = G.vit, r = G.run, B = bar(), s = B.map(b => b.code + b.heads.map(i => S.graph.nodes.find(n => n.id === i)?.type)).join();
@@ -54,15 +76,23 @@ export const ui = {
     $('life').style.width = h.life / h.maxLife * 100 + '%'; $('shield').style.width = clamp(h.shield / h.maxLife) * 100 + '%'; $('ltxt').textContent = `${Math.ceil(h.life)} / ${Math.round(h.maxLife)}`; $('mana').style.width = h.mana / h.maxMana * 100 + '%'; $('mana').style.background = war() ? '#b5651f' : ''; $('mtxt').textContent = `${Math.floor(h.mana)} / ${Math.round(h.maxMana)}`; $('xp').style.width = S.xp / need() * 100 + '%'; $('lvl').textContent = S.lvl;
     const p = points(); $('btree').textContent = p > 0 ? `Umiejętności (K), punkty: ${p}` : 'Umiejętności (K)'; $('btree').classList.toggle('hot', p > 0); $('wave').textContent = r.wave ? `Fala ${r.wave}` : ''; $('left').textContent = r.state === 'fight' ? `Zostało: ${G.enemies.length + r.queue.length}` : ''; $('next').hidden = r.state !== 'clear' || !!open;
     const b = G.enemies.find(e => e.T.boss); $('boss').hidden = !b; if (b) { $('bname').textContent = b.name; $('bbar').style.width = b.hp / b.max * 100 + '%'; }
+    { const c = G.stash, l = $('stashb'), [x, y] = proj(c.x, 1.9, c.z), on = !open && r.wave > 0 && G.vit.life > 0 && x > 0 && x < W && y > 0 && y < H; l.hidden = !on; if (on) { l.textContent = Math.hypot(c.x - G.hero.x, c.z - G.hero.z) < 3 ? 'Skrzynia (F)' : 'Skrzynia'; l.style.transform = `translate(${x | 0}px,${y | 0}px) translate(-50%,-50%)`; } }
     ctx.textAlign = 'center';
-    for (const e of G.enemies) if (!e.T.boss && e.born > .5 && (e.hp < e.max || e.elite)) { const [x, y] = proj(e.x, e.T.h * e.scale + .35, e.z), w = e.elite ? 64 : 38; ctx.fillStyle = '#0009'; ctx.fillRect(x - w / 2 - 1, y - 1, w + 2, 6); ctx.fillStyle = e.elite ? '#ffd060' : '#e8573a'; ctx.fillRect(x - w / 2, y, w * clamp(e.hp / e.max), 4); if (e.elite) { ctx.font = '700 14px "Alegreya Sans",sans-serif'; ctx.fillStyle = '#ffe2a0'; ctx.fillText(e.name, x, y - 6); } }
-    ctx.lineJoin = 'round'; ctx.strokeStyle = '#000b'; for (let i = nums.length; i--;) { const n = nums[i]; n.t += dt; if (n.t > .8) { nums.splice(i, 1); continue; } const [x, y] = proj(n.x, n.y + n.t * 1.6, n.z), z = (n.crit ? 30 : n.dot ? 14 : 19) * (1 + Math.max(0, .12 - n.t) * 4); ctx.globalAlpha = Math.min(1, (.8 - n.t) * 3); ctx.font = `700 ${z | 0}px "Alegreya Sans",sans-serif`; ctx.lineWidth = 4; ctx.strokeText(n.n, x, y); ctx.fillStyle = n.crit ? '#fff2b0' : n.color; ctx.fillText(n.n, x, y); } ctx.globalAlpha = 1;
+    for (const e of G.enemies) if (!e.T.boss && e.born > .5 && (e.hp < e.max || e.elite)) { const [x, y] = proj(e.x, e.T.h * e.scale + .35, e.z), w = e.elite ? 64 : 38; ctx.fillStyle = '#0009'; ctx.fillRect(x - w / 2 - 1, y - 1, w + 2, 6); ctx.fillStyle = e.elite ? '#ffd060' : '#e8573a'; ctx.fillRect(x - w / 2, y, w * clamp(e.hp / e.max), 4); if (e.elite) { ctx.font = '400 19px "Jersey 10",monospace'; ctx.fillStyle = '#ffe2a0'; ctx.fillText(e.name, x, y - 6); } }
+    ctx.lineJoin = 'round'; ctx.strokeStyle = '#000b'; for (let i = nums.length; i--;) { const n = nums[i]; n.t += dt; if (n.t > .8) { nums.splice(i, 1); continue; } const [x, y] = proj(n.x, n.y + n.t * 1.6, n.z), z = (n.crit ? 30 : n.dot ? 14 : 19) * (1 + Math.max(0, .12 - n.t) * 4); ctx.globalAlpha = Math.min(1, (.8 - n.t) * 3); ctx.font = `400 ${z * 1.2 | 0}px "Jersey 10",monospace`; ctx.lineWidth = 4; ctx.strokeText(n.n, x, y); ctx.fillStyle = n.crit ? '#fff2b0' : n.color; ctx.fillText(n.n, x, y); } ctx.globalAlpha = 1;
   },
 };
+$('look').onpointerdown = e => { dragX = e.clientX; $('look').setPointerCapture(e.pointerId); };
+$('look').onpointermove = e => { if (dragX === null) return; turn -= (e.clientX - dragX) * .012; dragX = e.clientX; };
+$('look').onpointerup = $('look').onpointercancel = () => dragX = null;
+$('look').addEventListener('wheel', e => { near = clamp(near - Math.sign(e.deltaY) * .2); e.preventDefault(); }, { passive: false });
+addEventListener('pointerdown', e => { if (e.target.closest?.('button') && !e.target.closest('.cell')) G.snd.tick(); });
 $('btree').onclick = () => ui.toggle('tree'); $('binv').onclick = () => ui.toggle('inv'); $('bpause').onclick = () => ui.toggle('pause'); $('next').onclick = () => G.next(); $('again').onclick = () => G.restart(); $('tomenu').onclick = $('quit').onclick = () => G.toMenu();
 for (const b of document.querySelectorAll('.close')) b.onclick = () => ui.show(null);
-$('melt').onclick = () => { S.bag = S.bag.filter(it => it.rar > 1 || (S.dust += ui.worth(it), false)); save(); ui.inv(); };
-$('gamble').onclick = () => { if (S.dust < GAMBLE || S.bag.length >= BAG) return; S.dust -= GAMBLE; const it = makeItem(S.cls, Math.max(1, S.best) + Math.floor(S.lvl / 3), mod('mf') + 60, 1); S.bag.push(it); G.snd.loot(it.rar); save(); ui.inv(); $('b-' + (S.bag.length - 1)).focus(); };
+$('melt').onclick = () => { G.snd.crush(); S.bag = S.bag.filter(it => it.rar > 1 || (S.dust += ui.worth(it), false)); save(); ui.inv(); };
+$('gamble').onclick = () => { if (ui.luck(null, 25, 1)) { ui.redo(); $('b-' + (S.bag.length - 1))?.focus(); } };
+for (const b of document.querySelectorAll('.scrapb')) b.onclick = () => { scrapping = !scrapping; ui.modes(); };
+$('stashb').onclick = () => G.goal({ x: G.stash.x, z: G.stash.z, t: 0, d: 1e9, stash: true });
 $('dosave').onclick = () => { $('pmsg').textContent = save() ? 'Zapisano.' : 'Przeglądarka nie pozwala zapisać. Skopiuj kod postaci.'; };
 $('export').onclick = async () => { save(); $('code').value = encode(S); $('code').select(); try { await navigator.clipboard.writeText($('code').value); $('pmsg').textContent = 'Kod postaci skopiowany. Zachowaj go w bezpiecznym miejscu.'; } catch { $('pmsg').textContent = 'Skopiuj kod z pola poniżej.'; } };
 $('import').onclick = () => { const c = decode($('mcode').value), i = allSlots().indexOf(null); $('mmsg').textContent = !c ? 'Ten kod jest niepełny lub uszkodzony.' : i < 0 ? 'Brak wolnego miejsca. Najpierw usuń jedną postać.' : (putSlot(i, c), 'Postać wczytana.'); if (c && i >= 0) { $('mcode').value = ''; ui.menu(); } };

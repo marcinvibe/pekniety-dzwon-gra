@@ -63,37 +63,3 @@ export class Fx {
     for (const l of this.lights.slice(0, 2)) if (l.left > 0) { l.left -= dt; l.intensity = l.k * clamp(l.left / l.life) ** 2; } else l.intensity = 0;
   }
 }
-
-export class Sound {
-  constructor() { this.on = true; }
-  start() {
-    if (this.c) { this.c.resume(); return; }
-    try {
-      const c = this.c = new AudioContext(), n = c.createBuffer(1, c.sampleRate, c.sampleRate), d = n.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-      this.n = n; this.out = c.createGain(); this.out.gain.value = .5; this.out.connect(c.destination);
-      const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = n; s.loop = true; f.type = 'lowpass'; f.frequency.value = 130; g.gain.value = .22; s.connect(f).connect(g).connect(this.out); s.start();
-    } catch { this.c = null; }
-  }
-  toggle() { this.on = !this.on; if (this.c) this.out.gain.value = this.on ? .5 : 0; return this.on; }
-  busy() { const t = this.c.currentTime; if (t - (this.w || 0) > .1) { this.w = t; this.v = 0; } return ++this.v > 12; }
-  noise(vol, len, f0, f1, type = 'lowpass') {
-    const c = this.c; if (!c || this.busy()) return; const t = c.currentTime, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
-    s.buffer = this.n; f.type = type; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + len); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + len); s.connect(f).connect(g).connect(this.out); s.start(t, Math.random() * .5, len);
-  }
-  tone(vol, len, f0, f1, type = 'sine') {
-    const c = this.c; if (!c || this.busy()) return; const t = c.currentTime, o = c.createOscillator(), g = c.createGain();
-    o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + len); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + len); o.connect(g).connect(this.out); o.start(t); o.stop(t + len);
-  }
-  step(n) { this.noise(.1 + n * .06, .07, 900 + Math.random() * 500, 180); }
-  fire() { this.noise(.4, .35, 500, 2400, 'bandpass'); this.tone(.16, .25, 260, 90, 'triangle'); }
-  boom() { this.noise(.85, .55, 1600, 60); this.tone(.6, .4, 110, 32); }
-  ice() { this.noise(.5, .5, 5200, 900, 'highpass'); this.tone(.18, .5, 1900, 620, 'triangle'); }
-  zap() { this.noise(.45, .2, 3800, 500, 'bandpass'); this.tone(.12, .16, 900, 120, 'sawtooth'); }
-  swing(k = 1) { this.noise(.32, .16, 1500 * k, 420 * k, 'bandpass'); }
-  clang(k = 1) { this.tone(.14, .22, 620 * k, 590 * k, 'square'); this.noise(.3, .09, 2600, 600); }
-  dash() { this.noise(.4, .24, 2600, 320, 'bandpass'); }
-  hurt() { this.tone(.35, .2, 170, 60, 'triangle'); this.noise(.25, .12, 900, 200); }
-  loot(r) { [0, 4, 7, 12].slice(0, r + 1).forEach((n, i) => setTimeout(() => this.tone(.2, .5, 520 * 2 ** (n / 12), 518 * 2 ** (n / 12)), i * 80)); }
-  level() { [0, 5, 9, 12].forEach((n, i) => setTimeout(() => this.tone(.24, .7, 330 * 2 ** (n / 12), 329 * 2 ** (n / 12), 'triangle'), i * 90)); }
-  bell(p = 1) { for (const [r, v, l] of [[1, .24, 2.6], [2.02, .14, 1.9], [2.76, .1, 1.3], [5.4, .05, .6]]) this.tone(v, l, 196 * p * r, 195 * p * r); }
-}

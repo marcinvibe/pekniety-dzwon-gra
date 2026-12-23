@@ -3,7 +3,7 @@ import { makeItem, RAR } from './items.js';
 import { itemModel } from './models.js';
 import { G, S, mod, save } from './state.js';
 import { rnd, TAU } from './util.js';
-export const BAG = 30;
+export const BAG = 30, STASH = 60;
 const drops = [], beam = new THREE.CylinderGeometry(.06, .13, 4.5, 4, 1, true).translate(0, 2.25, 0), v = new THREE.Vector3();
 const mats = RAR.map(([, c]) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: .4, blending: THREE.AdditiveBlending, depthWrite: false }));
 export function dropItem(x, z, it) {
@@ -29,7 +29,7 @@ export function updateLoot(dt) {
     for (let k = 0; k < 14; k++) if (used.some(q => Math.abs(q[0] - X) < 150 && Math.abs(q[1] - Y) < 27)) Y -= 27; used.push([X, Y]); d.el.style.transform = `translate(${X | 0}px,${Y | 0}px) translate(-50%,-50%)`;
   }
 }
-// Nowa plansza: niezebrane przedmioty zamieniaja sie w opilki
-export function sweep() { for (const d of [...drops]) { S.dust += [1, 2, 6, 15, 15][d.it.rar]; remove(d); } }
+// Nowa fala: niezebrane przedmioty zamieniaja sie w pyl, a unikaty i zestawy trafiaja do skrzyni
+export function sweep() { for (const d of [...drops]) { if (d.it.rar > 2 && S.stash.length < STASH) { S.stash.push(d.it); remove(d); continue; } S.dust += [1, 2, 6, 15, 15][d.it.rar]; remove(d); } }
 export function clearLoot() { for (const d of [...drops]) remove(d); }
 export { drops };

@@ -74,9 +74,6 @@ export class Hero {
     this.hips = grp(this.root, 0, .86, 0);
     this.legs = [-1, 1].map(s => {
       const hip = grp(this.root, s * .095, .86, 0), knee = grp(hip, 0, -THIGH, 0), foot = grp(knee, 0, -SHIN, 0);
-      hip.add(mesh([[cap(.078, .32), LEATHER, 0, -.21, 0]]));
-      knee.add(mesh([[cone(.075, .05, .4), LEATHER, 0, -.2, 0], [sph(.07), LEATHER]]), mesh([[sph(.062), BRONZE, 0, 0, .03, 0, 0, 0, 1, 1.2, .8], [tor(.066, .012), BRONZE, 0, -.1, 0, Math.PI / 2]], metal));
-      foot.add(mesh([[cap(.045, .13), LEATHER, 0, -.02, .06, Math.PI / 2, 0, 0, 1.05, 1, .8]]));
       return { s, hip, knee, foot, z: 0, down: false };
     });
     // Spodnica plaszcza z rozcieciem z przodu
@@ -86,18 +83,8 @@ export class Hero {
     sk.setAttribute('color', new THREE.BufferAttribute(col, 3));
     this.skirt = new THREE.Mesh(sk, cloth); this.skirt.castShadow = true; this.skirt.frustumCulled = false; this.hips.add(this.skirt); this.skDim = [SEG, RINGS]; this.sway = V();
     this.torso = grp(this.hips, 0, .06, 0);
-    if (war) this.warBody(mesh, grp, metal); else {
-    this.torso.add(mesh([
-      [lathe([[.15, -.08], [.135, .02], [.118, .12], [.14, .24], [.168, .34], [.165, .42], [.11, .49], [.05, .52]]), IVORY, 0, 0, 0, 0, 0, 0, 1, 1, .78],
-      [lathe([[.153, -.06], [.14, .02], [.124, .12], [.146, .24]]), TEAL, 0, 0, 0, 0, 0, 0, 1.03, 1, .82],
-      [cone(.045, .055, .12), SKIN, 0, .54, 0], [cone(.15, .075, .16, true), TEAL, 0, .56, -.035, -.22]]),
-      mesh([[tor(.15, .02), BRONZE, 0, -.05, 0, Math.PI / 2, 0, 0, 1, .8, 1], [sph(.04), BRONZE, 0, -.05, .13, 0, 0, 0, 1, 1, .5],
-        [sph(.105), BRONZE, -.2, .43, 0, 0, 0, .5, 1.1, .7, 1], [sph(.09), BRONZE, -.235, .37, 0, 0, 0, .7, 1.05, .6, 1], [tor(.15, .012), BRONZE, 0, .44, 0, Math.PI / 2, 0, 0, 1, .75, 1]], metal));
-    this.head = grp(this.torso, 0, .62, 0);
-    this.head.add(mesh([[sph(.1), SKIN, 0, .07, .01, 0, 0, 0, .88, 1.12, .98], [sph(.018, 8, 6), SKIN, 0, .055, .105],
-      [sph(.112), HAIR, 0, .1, -.022, 0, 0, 0, .98, 1.08, 1], [sph(.06), HAIR, .05, .15, .062, 0, 0, .7, 1.1, .5, .6], [sph(.045), HAIR, -.06, .13, .066, 0, 0, -.8, 1.1, .5, .6],
-      [cap(.028, .12), HAIR, .085, .03, .035, 0, 0, .08], [cap(.028, .1), HAIR, -.085, .04, .035, 0, 0, -.08],
-      [sph(.012, 8, 6), 0x16302e, .034, .075, .1], [sph(.012, 8, 6), 0x16302e, -.034, .075, .1]]), mesh([[tor(.105, .008), BRONZE, 0, .125, 0, Math.PI / 2 - .15]], metal));
+    this.head = grp(this.torso, 0, war ? .6 : .62, 0); this.halo = new THREE.Group(); // cialo i stroj sklada outfit.js
+    if (!war) {
     // Pekniety luk przewodnika za barkami - znak rozpoznawczy
     this.halo = grp(this.torso, 0, .5, -.24);
     this.halo.add(mesh([[tor(.36, .014, 4.2), BRONZE, 0, 0, 0, 0, 0, -.53]], metal));
@@ -105,10 +92,6 @@ export class Hero {
     }
     this.arms = [-1, 1].map(s => {
       const sh = grp(this.torso, s * (war ? .27 : .185), .41, 0), el = grp(sh, 0, -.25, 0), hand = grp(el, 0, -.27, 0);
-      if (war) { sh.add(mesh([[cap(.075, .17), SKIN, 0, -.12, 0]])); el.add(mesh([[cap(.062, .16), SKIN, 0, -.11, 0], [cone(.075, .09, .17), LEATHER, 0, -.16, 0, 0, 0, Math.PI], [tor(.085, .016), BRONZE, 0, -.09, 0, Math.PI / 2]])); hand.add(mesh([[sph(.065), LEATHER, 0, -.02, 0]])); return { s, sh, el, hand }; }
-      sh.add(mesh([[cap(.05, .19), IVORY, 0, -.12, 0]]));
-      el.add(mesh([[cone(.048, .095, .22, true), TEAL, 0, -.12, 0], [cap(.035, .17), IVORY, 0, -.12, 0]]), mesh([[tor(.094, .009), BRONZE, 0, -.23, 0, Math.PI / 2]], metal));
-      hand.add(mesh([[sph(.042), SKIN, 0, -.02, 0, 0, 0, 0, .8, 1.3, .6]]));
       return { s, sh, el, hand };
     });
     this.orb = new THREE.Mesh(sph(.075, 12, 8), glow(0xff5a1e, 4)); this.arms[1].hand.add(this.orb); this.orb.position.y = -.1; this.orb.visible = !war;
@@ -121,13 +104,10 @@ export class Hero {
     this.x = this.z = this.vx = this.vz = this.yaw = this.phase = this.run = this.twist = this.look = this.lean = this.bank = this.turnStep = 0;
     this.cast = 9; this.dashT = 0; this.dashDir = [0, 1]; this.aim = 0; this.back = 1; this.t = 0; this.pins = Array.from({ length: 5 }, () => V()); this.combo = 1; this.spinT = 0; this.spinA = 0; this.over = false;
   }
-  warBody(mesh, grp, metal) { // Dobrogost: barczysty kowal z siwa broda i jednym zelaznym naramiennikiem
-    const GREY = 0xa8a49a, IRON = 0x606a70;
-    this.torso.add(mesh([[lathe([[.19, -.1], [.2, .04], [.24, .22], [.27, .36], [.2, .47], [.09, .52]]), 0x7a5234, 0, 0, 0, 0, 0, 0, 1, 1, .74], [cone(.08, .1, .1), SKIN, 0, .53, 0], [new THREE.BoxGeometry(.26, .4, .04), LEATHER, 0, .16, .185, -.08], [new THREE.BoxGeometry(.05, .5, .42), LEATHER, .11, .25, 0, 0, 0, .25]]),
-      mesh([[tor(.2, .03), BRONZE, 0, -.06, 0, Math.PI / 2, 0, 0, 1, .8, 1], [new THREE.BoxGeometry(.13, .11, .05), BRONZE, 0, -.06, .17], [sph(.155), IRON, -.29, .44, 0, 0, 0, .4, 1.15, .75, 1.1], [sph(.13), IRON, -.35, .35, 0, 0, 0, .6, 1.05, .6, 1.1], [cone(.01, .035, .12), BRONZE, -.36, .56, 0, 0, 0, .5], [sph(.1), 0x7a5234, .27, .43, 0, 0, 0, -.4, 1.1, .7, 1]], metal));
-    this.head = grp(this.torso, 0, .6, 0);
-    this.head.add(mesh([[sph(.115), SKIN, 0, .08, 0, 0, 0, 0, .95, 1.1, 1], [new THREE.BoxGeometry(.035, .05, .05), SKIN, 0, .07, .115], [cone(.095, .03, .2), GREY, 0, -.05, .075, -.15], [new THREE.BoxGeometry(.14, .035, .04), GREY, 0, .03, .11], [new THREE.BoxGeometry(.05, .02, .03), GREY, .045, .115, .1, 0, 0, -.2], [new THREE.BoxGeometry(.05, .02, .03), GREY, -.045, .115, .1, 0, 0, .2], [new THREE.BoxGeometry(.045, .07, .2), GREY, 0, .2, -.03], [new THREE.BoxGeometry(.02, .02, .02), 0x181818, .04, .09, .11], [new THREE.BoxGeometry(.02, .02, .02), 0x181818, -.04, .09, .11]]));
-    this.halo = new THREE.Group();
+  paint(main, trim, cape) { // kolory spodnicy i peleryny
+    const [SEG, RINGS] = this.skDim, a = this.skirt.geometry.attributes.color, m = new THREE.Color(main), t = new THREE.Color(trim);
+    for (let r = 0; r <= RINGS; r++) for (let i = 0; i <= SEG; i++) { const c = r === RINGS || i === 0 || i === SEG ? t : m; a.setXYZ(r * (SEG + 1) + i, c.r, c.g, c.b); }
+    a.needsUpdate = true; this.cape.mesh.material.color.set(cape);
   }
   equip(weapon, off) { [weapon, off].forEach((m, i) => { this.gear[i].clear(); if (m) this.gear[i].add(m); }); this.kind = weapon?.userData.kind; const o = off?.userData.kind; this.gear[1].rotation.set(0, -Math.PI / 2, 0); if (o === 'tome') this.gear[1].scale.setScalar(.6); else this.gear[1].scale.setScalar(.85); }
   show(v) { this.root.visible = this.cape.mesh.visible = v; this.braidMesh.visible = v && !this.war; }
@@ -163,8 +143,8 @@ export class Hero {
       if (this.casting) { if (rel > 1.95) this.back = -1; else if (rel < 1.5) this.back = 1; } else this.back = 1;
       want = this.back < 0 ? mv + Math.PI : mv;
     } else { this.back = 1; if (this.casting) want = this.aim; }
-    // Wojownik jest zawsze przodem do kursora: nogi ida w strone ruchu, biodra skrecaja sie czesciowo, a tors to wyrownuje
-    const face = this.war && this.dashT <= 0; let step = 0;
+    // Postac jest zawsze przodem do kursora: nogi ida w strone ruchu, biodra skrecaja sie czesciowo, a tors to wyrownuje
+    const face = this.dashT <= 0; let step = 0;
     if (face) {
       if (moving) { const d = wrap(mv - this.aim), a = Math.abs(d); if (a > 1.85) this.back = -1; else if (a < 1.3) this.back = 1; step = this.back < 0 ? wrap(d + Math.PI) : d; }
       want = this.aim + step * .4;

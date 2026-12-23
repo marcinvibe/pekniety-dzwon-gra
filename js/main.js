@@ -7,14 +7,16 @@ import { clamp, damp, rnd, TAU } from './util.js';
 import { initWorldMaterials } from './world.js';
 import { buildArena } from './arena.js';
 import { Hero } from './hero.js';
-import { Fx, Sound } from './fx.js';
+import { Fx } from './fx.js';
+import { Sound } from './sound.js';
 import { BOONS } from './data.js';
 import { KEYS } from './graph.js';
 import { G, S, save as saveHero, recalc, mod, need, cls, openSlot, closeSlot } from './state.js';
 import { TYPES, spawn, updateMonsters, clearMonsters, hurt } from './monsters.js';
 import { cast, doDash, updateSkills, clearSkills, event, cds, dash, load } from './skills.js';
-import { rollDrops, sweep, updateLoot, clearLoot, take, takeNear, drops, dropItem } from './loot.js';
+import { rollDrops, sweep, updateLoot, clearLoot, take, takeNear, drops, dropItem, BAG } from './loot.js';
 import { itemModel } from './models.js';
+import { dress } from './outfit.js';
 import { editorKey } from './editor.js';
 import { ui } from './ui.js';
 
@@ -37,7 +39,7 @@ scene.add(new THREE.HemisphereLight(0xb8ccd0, 0x8a4a2a, 1.7));
 const sun = new THREE.DirectionalLight(0xffe8d0, 2.6); sun.position.set(9, 16, 5); scene.add(sun);
 const torchLights = Array.from({ length: 5 }, () => { const l = new THREE.PointLight(0xff8a40, 0, 13, 1.5); scene.add(l); return l; });
 initWorldMaterials();
-const { world, bells } = buildArena(scene), fx = new Fx(scene), snd = new Sound(); let hero = new Hero(scene); hero.z = 2;
+const { world, bells, stash } = buildArena(scene), fx = new Fx(scene), snd = new Sound(); let hero = new Hero(scene); hero.z = 2;
 // Obraz liczymy w niskiej rozdzielczosci, z 15-bitowym kolorem i ditheringiem 4x4
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }));
 const grade = new ShaderPass({
@@ -70,7 +72,7 @@ addEventListener('keydown', e => {
   if (c === 'Escape' && !e.repeat) { if (ui.open === 'boon' || ui.open === 'end') return; ui.show(ui.open ? null : 'pause'); return; }
   if (ui.open) { const d = /^Digit([123])$/.exec(c); if (ui.open === 'boon' && d && !e.repeat) ui.pickBoon(d[1] - 1); if (c === 'KeyK' && !e.repeat) ui.toggle('tree'); if (c === 'KeyI' && !e.repeat) ui.toggle('inv'); return; }
   if (/^Arrow|Space/.test(c)) e.preventDefault(); if (e.repeat) return; keys.add(c);
-  if (c === 'Space') dashWant = .14; if (c === 'Digit1') G.flask(); if (c === 'KeyF') takeNear(); if (c === 'KeyG') G.next(); if (c === 'KeyK') ui.toggle('tree'); if (c === 'KeyI') ui.toggle('inv');
+  if (c === 'Space') dashWant = .14; if (c === 'Digit1') G.flask(); if (c === 'KeyF') { if (S.bag.length < BAG && drops.some(d => Math.hypot(d.tx - hero.x, d.tz - hero.z) < 4.5)) takeNear(); else if (Math.hypot(stash.x - hero.x, stash.z - hero.z) < 3) ui.show('chest'); } if (c === 'KeyG') G.next(); if (c === 'KeyK') ui.toggle('tree'); if (c === 'KeyI') ui.toggle('inv');
   if (c === 'KeyT') $('tune').hidden = !$('tune').hidden; if (c === 'KeyM') ui.say(snd.toggle() ? 'Dźwięk włączony' : 'Dźwięk wyłączony');
 });
 addEventListener('keyup', e => keys.delete(e.code));
@@ -86,10 +88,11 @@ $('copy').onclick = async () => { try { await navigator.clipboard.writeText(JSON
 $('open').onclick = () => { $('tune').hidden = !$('tune').hidden; }; show();
 
 const wish = { x: 0, z: 0 }, focus = new THREE.Vector3(0, 0, 0), R2 = Math.SQRT1_2, IDLE = () => ({ wave: 0, state: 'idle', queue: [], boons: [], kills: 0, time: 0, t: 0 });
-Object.assign(G, { hero, fx, snd, scene, world, camera, P, aim, bells, wish, ui, paused: false, shake: v => { shake = Math.max(shake, v); }, goal: g => { goal = g; }, press: s => { snd.start(); if (s === 'dash') dashWant = .14; else cast(s); } });
+Object.assign(G, { stash, hero, fx, snd, scene, world, camera, P, aim, bells, wish, ui, paused: false, shake: v => { shake = Math.max(shake, v); }, goal: g => { goal = g; }, press: s => { snd.start(); if (s === 'dash') dashWant = .14; else cast(s); } });
 G.run = IDLE(); recalc();
-// Bron i druga reka z ekwipunku sa widoczne na postaci
-G.gear = () => { const w = S.cls === 'war', it = S.eq.wand || { kind: w ? 'sword' : 'wand', tier: 0, rar: 0 }, m = itemModel(it, w), o = S.eq.off && itemModel(S.eq.off, w); m.userData.kind = it.kind; if (o) o.userData.kind = S.eq.off.kind; G.hero.equip(m, o); };
+// Caly ekwipunek jest widoczny na postaci
+G.gear = () => { const w = S.cls === 'war', it = S.eq.wand || { kind: w ? 'sword' : 'wand', tier: 0, rar: 0 }, m = itemModel(it, w), o = S.eq.off && itemModel(S.eq.off, w); m.userData.kind = it.kind; if (o) o.userData.kind = S.eq.off.kind; G.hero.equip(m, o); dress(G.hero, S.eq); };
+G.gear();
 const store = () => { const r = G.run; S.run = r.wave ? { wave: r.wave, seed: 0, kills: r.kills, time: r.time, flask: G.vit.flask, boons: r.boons.map(b => b[0]) } : null; saveHero(); };
 function wipe() { clearMonsters(); clearSkills(); clearLoot(); fx.clear(); G.jobs.length = 0; release(); dashWant = 0; }
 function newHero() { hero.dispose(); hero = G.hero = new Hero(scene, S.cls === 'war'); hero.z = 2; G.gear(); }
@@ -110,13 +113,13 @@ function startWave() {
 G.next = () => { const r = G.run; if (ui.open) return; if (r.state === 'idle') startWave(); else if (r.state === 'clear') ui.boons(b => { r.boons.push(b); recalc(); startWave(); }); };
 G.restart = () => { ui.show(null); wipe(); G.run = IDLE(); recalc(); Object.assign(G.vit, { life: G.vit.maxLife, mana: S.cls === 'war' ? 0 : G.vit.maxMana, shield: 0, safe: 1, haste: 0, flask: 3, charge: 0 }); hero.x = 0; hero.z = 2; hero.vx = hero.vz = 0; hero.bInit = false; hero.cape.first = true; startWave(); };
 G.killed = e => {
-  const r = G.run, v = G.vit; r.kills++; rollDrops(e); event('kill', { x: e.x, z: e.z }); G.heal(mod('leech')); v.charge += e.T.boss ? 2 : e.elite ? .4 : .055; while (v.charge >= 1) { v.charge--; if (v.flask < 3) v.flask++; } if (v.flask >= 3) v.charge = 0;
+  const r = G.run, v = G.vit; r.kills++; snd.crush(e.T.boss || e.type === 'brute'); rollDrops(e); event('kill', { x: e.x, z: e.z }); G.heal(mod('leech')); v.charge += e.T.boss ? 2 : e.elite ? .4 : .055; while (v.charge >= 1) { v.charge--; if (v.flask < 3) v.flask++; } if (v.flask >= 3) v.charge = 0;
   S.xp += e.xp * (1 + mod('xp') / 100); let up = false;
   while (S.xp >= need()) { S.xp -= need(); S.lvl++; up = true; } // punkt za kazdy poziom
   if (up) { recalc(); v.life = v.maxLife; if (S.cls !== 'war') v.mana = v.maxMana; snd.level(); fx.ring(hero.x, hero.z, 4, .8, 0xffd080); ui.say(`Poziom ${S.lvl}. Masz punkt na węzły (K)`); for (let i = 0; i < 70; i++) { const a = rnd(TAU); fx.emit(hero.x + Math.cos(a), .1, hero.z + Math.sin(a), 0, rnd(2, 8), 0, 2.4, 1.6, .5, rnd(.5, 1.1), rnd(.1, .3)); } saveHero(); }
 };
 G.heal = n => { if (n && G.vit.life > 0) G.vit.life = Math.min(G.vit.maxLife, G.vit.life + n); };
-G.flask = () => { const v = G.vit; if (v.flask < 1 || v.life <= 0 || v.life >= v.maxLife || G.paused) return; v.flask--; G.heal(v.maxLife * .45); v.mana = Math.min(v.maxMana, v.mana + v.maxMana * .3); snd.ice(); fx.ring(hero.x, hero.z, 1.8, .5, 0xff5060); event('flask'); };
+G.flask = () => { const v = G.vit; if (v.flask < 1 || v.life <= 0 || v.life >= v.maxLife || G.paused) return; v.flask--; G.heal(v.maxLife * .45); v.mana = Math.min(v.maxMana, v.mana + v.maxMana * .3); snd.drink(); fx.ring(hero.x, hero.z, 1.8, .5, 0xff5060); event('flask'); };
 let hurtFx = 0;
 G.hit = (dmg, by) => {
   const v = G.vit; if (v.life <= 0 || v.safe > 0) return false; dmg *= 100 / (100 + mod('armor')); const a = Math.min(v.shield, dmg); v.shield -= a; dmg -= a; v.life -= dmg; v.safe = .12; hurtFx = Math.min(1.6, hurtFx + .4 + dmg / v.maxLife * 3); G.shake(.2); snd.hurt(); if (by && mod('thorns')) hurt(by, mod('thorns') + S.lvl, { color: '#c8d8a0' }); if (v.life > 0) event('hurt'); ui.number(hero.x, 2.2, hero.z, Math.max(1, Math.round(dmg)), false, '#ff5a4a');
@@ -138,6 +141,7 @@ function input() {
   if (!goal) return;
   const dx = goal.x - hero.x, dz = goal.z - hero.z, d = Math.hypot(dx, dz);
   if (goal.drop && d < 1.3) { if (drops.includes(goal.drop)) take(goal.drop); goal = null; return; }
+  if (goal.stash && d < 1.7) { goal = null; ui.show('chest'); return; }
   if (d < .12) { goal = null; return; }
   const k = Math.min(1, Math.sqrt(2 * P.decel * .8 * d) / P.speed); wish.x = dx / d * k; wish.z = dz / d * k; // wyhamuj dokladnie w punkcie
 }
@@ -149,7 +153,7 @@ function update(dt) {
   const n = Math.ceil(dt * 120); for (let i = 0; i < n; i++) { input(); hero.physics(dt / n, wish, world, Q); }
   if (goal && !moveHeld) { goal.t += dt; if (goal.t > .3) { const d = Math.hypot(goal.x - hero.x, goal.z - hero.z); if (d > goal.d - .15) goal = null; else { goal.t = 0; goal.d = d; } } }
   if (ui.open !== 'menu') { if (fireHeld) cast('ppm'); for (const k in KEYS) if (keys.has(k)) cast(k); }
-  hero.animate(dt, P, (x, z, k) => { snd.step(k); for (let i = 0; i < 4; i++) fx.emit(x, .06, z, rnd(-1, 1), rnd(.2, .9), rnd(-1, 1), .1, .12, .11, rnd(.25, .5), rnd(.2, .45), .4); });
+  hero.animate(dt, P, (x, z, k) => { snd.step(k, hero.war); for (let i = 0; i < 4; i++) fx.emit(x, .06, z, rnd(-1, 1), rnd(.2, .9), rnd(-1, 1), .1, .12, .11, rnd(.25, .5), rnd(.2, .45), .4); });
   hero.show(G.vit.life > 0); if ((flowT -= dt) < 0) { flowT = .25; world.updateFlow(hero.x, hero.z); }
   updateSkills(dt); updateMonsters(dt); runStep(dt);
   const due = G.jobs.filter(j => (j.t -= dt) <= 0); if (due.length) { G.jobs = G.jobs.filter(j => j.t > 0); for (const j of due) j.f(); }
@@ -170,7 +174,7 @@ for (let i = 0; i < 150; i++) hero.animate(1 / 60, P, () => {}); // uloz tkaniny
 let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame); const real = (now - last) / 1000; last = now; if (real <= 0) return;
-  const dt = Math.min(real, .05); if (!G.paused) update(dt); updateLoot(G.paused ? 0 : dt); ui.hud(G.paused ? 0 : dt); composer.render();
+  const dt = Math.min(real, .05); if (!G.paused) update(dt); updateLoot(G.paused ? 0 : dt); stash.a = damp(stash.a, ui.open === 'chest' ? 1.7 : 0, 9, dt); stash.lid.rotation.x = -stash.a; ui.hud(G.paused ? 0 : dt); ui.look(dt); composer.render();
 }
 requestAnimationFrame(frame);
 window.gra = { get hero() { return hero; }, composer, renderer, mouse, camera, world, P, G, S, keys, bells, update, spawn, hurt, cast, cds, dash, ui, drops, take, dropItem, recalc, fx, load };

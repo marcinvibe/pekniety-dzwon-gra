@@ -5,7 +5,7 @@ import { clamp } from './util.js';
 // Wspolny kontekst gry; moduly dopisuja tu swoje funkcje
 export const G = { time: 0, enemies: [], jobs: [], run: null, later(t, f) { G.jobs.push({ t, f }); } };
 const KEY = 'pekniety-dzwon-zapisy', OLD = 'pekniety-dzwon-postac';
-const fresh = cls => ({ cls, lvl: 1, xp: 0, graph: starter(cls), eq: {}, bag: [], dust: 0, best: 0, run: null, at: 0 });
+const fresh = cls => ({ cls, lvl: 1, xp: 0, graph: starter(cls), eq: {}, bag: [], stash: [], dust: 0, best: 0, run: null, at: 0 });
 export const S = fresh('mage');
 let slots = [null, null, null], cur = -1;
 const int = (v, a, b) => Number.isFinite(v) ? Math.round(clamp(v, a, b)) : a;
@@ -15,6 +15,7 @@ export function clean(o) {
   c.graph = cleanGraph(o.graph, c.cls);
   for (const k in SLOTS) { const it = cleanItem(o.eq?.[k]); if (it && it.slot === k.replace('2', '')) c.eq[k] = it; }
   c.bag = (Array.isArray(o.bag) ? o.bag : []).map(cleanItem).filter(Boolean).slice(0, 30);
+  c.stash = (Array.isArray(o.stash) ? o.stash : []).map(cleanItem).filter(Boolean).slice(0, 60);
   if (o.run && Number.isFinite(o.run.wave)) c.run = { wave: int(o.run.wave, 1, 9999), seed: int(o.run.seed, 0, 4e9), kills: int(o.run.kills, 0, 1e9), time: Math.max(0, +o.run.time || 0), flask: int(o.run.flask, 0, 3), boons: (Array.isArray(o.run.boons) ? o.run.boons : []).filter(n => BOONS.some(b => b[0] === n)) };
   return c;
 }

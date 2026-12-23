@@ -25,11 +25,15 @@ const MAKE = {
   ring: (c, t) => [[[tor(.2, .042 + t * .008), c.m, 0, 0, 0], [cone(.08, .05, .08), c.g, 0, .23, 0]], [[oct(.085 + t * .012), 0xffffff, 0, .31, 0]]],
 };
 const geos = {}, solid = lam({ vertexColors: true, side: THREE.DoubleSide }), glows = {};
-const hash = s => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+export const hash = s => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
 const keyOf = (it, war) => `${it.kind}|${it.tier}|${war ? 1 : 0}|${it.rar > 2 ? it.set || it.name : ''}`;
+export function palette(it) { // te same kolory ma ikona, model i czesc stroju na postaci
+  let c = TIER[it.tier] || TIER[0]; if (it.rar > 2) { const h = hash(it.set || it.name) % 360 / 360, q = (a, s, l) => new THREE.Color().setHSL((h + a) % 1, s, l).getHex(); c = { m: q(0, .38, .5), g: it.rar === 4 ? 0x7fd890 : 0xf0b050, l: q(.08, .45, .28), w: 0x2c2028 }; }
+  return { ...c, gem: it.rar ? GEM[it.rar] : 0xb8a888, rar: it.rar };
+}
 export function itemModel(it, war) {
   const k = keyOf(it, war); if (!geos[k]) {
-    let c = TIER[it.tier] || TIER[0]; if (it.rar > 2) { const h = hash(it.set || it.name) % 360 / 360, q = (a, s, l) => new THREE.Color().setHSL((h + a) % 1, s, l).getHex(); c = { m: q(0, .38, .5), g: it.rar === 4 ? 0x7fd890 : 0xf0b050, l: q(.08, .45, .28), w: 0x2c2028 }; }
+    const c = palette(it);
     const [a, b] = MAKE[it.kind](c, it.tier, war); geos[k] = [parts(a), b.length ? parts(b) : null];
   }
   const col = it.rar > 2 ? GEM[it.rar] : it.rar ? GEM[it.rar] : 0xb8a888, g = new THREE.Group(); g.add(new THREE.Mesh(geos[k][0], solid)); if (geos[k][1]) g.add(new THREE.Mesh(geos[k][1], glows[col] = glows[col] || glow(col, 1.1)));
