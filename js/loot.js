@@ -13,7 +13,7 @@ export function dropItem(x, z, it) {
 }
 export function chestDrops(x, z, w) { const l = w + Math.floor(S.lvl / 3); for (let i = 0; i < 3; i++) G.later(i * .12, () => { const it = makeItem(S.cls, l, mod('mf') + 150, i ? 0 : 1); dropItem(x, z, it); if (it.rar > 1) G.snd.loot(it.rar); }); }
 export function rollDrops(e) {
-  const mf = mod('mf'), l = e.w + Math.floor(S.lvl / 3), k = e.T.boss ? 6 : e.elite ? 2 : Math.random() < (e.type === 'brute' ? .22 : .07) ? 1 : 0;
+  const mf = mod('mf'), l = e.w + Math.floor(S.lvl / 3), k = e.T.boss ? 6 : e.type === 'thief' ? 4 : e.elite ? 2 : Math.random() < ({ brute: .22, furnace: .5, swarm: .015 }[e.type] ?? .07) ? 1 : 0;
   for (let i = 0; i < k; i++) G.later(i * .1 + .1, () => { const it = makeItem(S.cls, l, mf + (e.T.boss ? 200 : e.elite ? 80 : 0), e.T.boss && !i ? 2 : e.elite && !i ? 1 : 0); dropItem(e.x, e.z, it); if (it.rar > 1) G.snd.loot(it.rar); });
 }
 export function take(d) {
@@ -29,7 +29,7 @@ export function updateLoot(dt) {
     for (let k = 0; k < 14; k++) if (used.some(q => Math.abs(q[0] - X) < 150 && Math.abs(q[1] - Y) < 27)) Y -= 27; used.push([X, Y]); d.el.style.transform = `translate(${X | 0}px,${Y | 0}px) translate(-50%,-50%)`;
   }
 }
-// Nowa fala: niezebrane przedmioty zamieniaja sie w pyl, a unikaty i zestawy trafiaja do skrzyni
+// Nowa plansza: niezebrane przedmioty zamieniaja sie w pyl, a unikaty i zestawy trafiaja do skrzyni
 export function sweep() { for (const d of [...drops]) { if (d.it.rar > 2 && S.stash.length < STASH) { S.stash.push(d.it); remove(d); continue; } S.dust += [1, 2, 6, 15, 15][d.it.rar]; remove(d); } }
 export function clearLoot() { for (const d of [...drops]) remove(d); }
 export { drops };

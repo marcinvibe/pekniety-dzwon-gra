@@ -148,8 +148,9 @@ const STEP = {
 function rm(q) { if (q.m) G.scene.remove(q.m); if (q.l) { G.scene.remove(q.l); q.l.dispose(); } q.m = q.l = null; }
 
 // --- Klawisze
-const spinning = () => live.some(q => q.f === 'spin' && q.own);
+let sayJam = 0; const spinning = () => live.some(q => q.f === 'spin' && q.own);
 export function cast(code) {
+  if (G.jam[code] > 0) { if (sayJam < G.time) { sayJam = G.time + 1.5; G.ui.say('Ten klawisz jest zagłuszony'); } return; }
   if (pending || gcd > 0 || G.vit.life <= 0 || G.hero.spinT > 0) return; let want = [], ks = []; for (const id in N) if (N[id].type === 'key:' + code && heads[id].length) { const r = heads[id].filter(h => !(cds[h] > 0)); if (r.length) { ks.push(id); want.push(...r); } } if (!want.length) return; want = [...new Set(want)];
   const c = want.reduce((a, h) => a + N[h].st.cost_, 0); if (G.vit.mana < c) { const ok = want.filter(h => N[h].st.cost_ <= .01); if (!ok.length) { G.ui.noMana(); return; } want = ok; } else G.vit.mana -= c;
   gcd = G.P.castRate / speed(); for (const h of want) cds[h] = Math.max(gcd, N[h].st.cd_); const f = N[want[0]].s.form; G.hero.over = f === 'nova' || f === 'rain' || f === 'line' || f === 'slash' && G.hero.kind === 'hammer'; G.hero.cast = Math.max(0, .13 - .13 / speed()); pending = { ks, want };
@@ -165,7 +166,7 @@ export function doDash() {
   if (mod('dash.shield')) G.vit.shield = Math.max(G.vit.shield, mod('dash.shield')); if (mod('dash.haste')) G.vit.haste = 2; G.later(.18, () => event('dash')); return true;
 }
 export function updateSkills(dt) {
-  const { hero, fx } = G; gcd -= dt; for (const k in cds) cds[k] -= dt; if ((comboT -= dt) <= 0) combo = 0;
+  const { hero, fx } = G; gcd -= dt; for (const k in cds) cds[k] -= dt; for (const k in G.jam) if ((G.jam[k] -= dt) <= 0) delete G.jam[k]; if ((comboT -= dt) <= 0) combo = 0;
   if (pending && hero.cast >= .13) { const p = pending; pending = null; if (hero.war) hand.set(hero.x, 1.2, hero.z); else hero.castHand(hand); const c = { ...here(), x: hand.x, z: hand.z, me: true, allow: new Set(p.want) }, d = Math.hypot(c.tx - hero.x, c.tz - hero.z); if (!hero.war && d > 1.6) c.a = Math.atan2(c.tz - hand.z, c.tx - hand.x); if (['nova', 'spin', 'orbit'].includes(N[p.want[0]]?.s.form)) { c.x = hero.x; c.z = hero.z; } for (const k of p.ks) emit(k, 'cast', c); if (!hero.war && hero.dashT <= 0) { hero.vx -= Math.cos(c.a) * .6; hero.vz -= Math.sin(c.a) * .6; } }
   if ((tick3 += dt) > 3) { tick3 = 0; if (G.enemies.some(e => !e.asleep)) event('tick'); } if ((low2 += dt) > 2 && G.vit.life > 0 && G.vit.life < G.vit.maxLife * .35) { low2 = 0; event('low'); }
   tokens = Math.min(40, tokens + dt * 260 * Math.max(0, 1 - live.length / 260)); let m = queue.length; while (m-- > 0 && tokens >= 1) { const [id, c] = queue.shift(); if (c.dep) tokens--; exec(id, c); if (live.length > 260) tokens = 0; } if (queue.length > 400) queue.splice(0, queue.length - 400);
@@ -174,5 +175,5 @@ export function updateSkills(dt) {
   const L = fx.lights[2]; let lit = null; for (let i = live.length; i--;) { const q = live[i]; if (!q) continue; if (STEP[q.f](q, dt)) { rm(q); const j = live[i] === q ? i : live.indexOf(q); if (j >= 0) live.splice(j, 1); } else if (q.f === 'shot' || q.f === 'orb') lit = q; }
   L.intensity = damp(L.intensity, lit ? 26 : 0, 18, dt); if (lit) { L.color.set(EL[lit.n.st.el].c); L.position.copy(lit.m.position); }
 }
-export function clearSkills() { for (const q of live) rm(q); live.length = queue.length = 0; pending = null; dash.n = maxDash(); if (G.hero) G.hero.spinT = 0; for (const k in cds) cds[k] = 0; }
+export function clearSkills() { for (const q of live) rm(q); live.length = queue.length = 0; pending = null; G.jam = {}; dash.n = maxDash(); if (G.hero) G.hero.spinT = 0; for (const k in cds) cds[k] = 0; }
 export const load = () => ({ live: live.length, queue: queue.length });

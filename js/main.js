@@ -6,13 +6,15 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { clamp, damp, rnd, TAU, GRID, smoothTex } from './util.js';
 import { initWorldMaterials } from './world.js';
 import { buildArena } from './arena.js';
+import { buildStage, arenaStage, dropStage, updateStage, nearGate, bossOf } from './stage.js';
+import { makeItem } from './items.js';
 import { Hero } from './hero.js';
 import { Fx } from './fx.js';
 import { Sound } from './sound.js';
-import { BOONS } from './data.js';
+import { BOONS, GOALS, REWARDS, dustFor } from './data.js';
 import { KEYS } from './graph.js';
 import { G, S, save as saveHero, recalc, mod, need, cls, openSlot, closeSlot } from './state.js';
-import { TYPES, spawn, updateMonsters, clearMonsters, hurt } from './monsters.js';
+import { TYPES, spawn, updateMonsters, clearMonsters, danger, hurt } from './monsters.js';
 import { cast, doDash, updateSkills, clearSkills, event, cds, dash, load } from './skills.js';
 import { rollDrops, sweep, updateLoot, clearLoot, take, takeNear, drops, dropItem, BAG } from './loot.js';
 import { itemModel } from './models.js';
@@ -46,11 +48,11 @@ try { const s = JSON.parse(localStorage.getItem(GKEY)); for (const k in GFX) if 
 const renderer = new THREE.WebGLRenderer({ canvas: $('view'), powerPreference: 'high-performance', antialias: false });
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x120f12); scene.fog = new THREE.Fog(0x120f12, 16, 44);
 const camera = new THREE.PerspectiveCamera(36, 1, 1, 140);
-scene.add(new THREE.HemisphereLight(0xb8ccd0, 0x8a4a2a, 1.7));
+const hemi = new THREE.HemisphereLight(0xb8ccd0, 0x8a4a2a, 1.7), flame = new THREE.Color(0xff8a3c); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffe8d0, 2.6); sun.position.set(9, 16, 5); scene.add(sun);
 const torchLights = Array.from({ length: 5 }, () => { const l = new THREE.PointLight(0xff8a40, 0, 13, 1.5); scene.add(l); return l; });
 initWorldMaterials();
-const { world, bells, stash } = buildArena(scene), fx = new Fx(scene), snd = new Sound(); let hero = new Hero(scene); hero.z = 2;
+const first = buildArena(scene); arenaStage(first.world, first.stash, first.bells); const fx = new Fx(scene), snd = new Sound(); let hero = new Hero(scene); hero.z = 2;
 // Obraz liczymy w obnizonej rozdzielczosci, z ograniczona paleta i ditheringiem 4x4
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }));
 const grade = new ShaderPass({
@@ -86,7 +88,7 @@ addEventListener('keydown', e => {
   if (c === 'Escape' && !e.repeat) { if (ui.open === 'boon' || ui.open === 'end') return; if (ui.open === 'opts') ui.back(); else ui.show(ui.open ? null : 'pause'); return; }
   if (ui.open === 'opts') return; if (ui.open) { const d = /^Digit([123])$/.exec(c); if (ui.open === 'boon' && d && !e.repeat) ui.pickBoon(d[1] - 1); if (c === 'KeyK' && !e.repeat) ui.toggle('tree'); if (c === 'KeyI' && !e.repeat) ui.toggle('inv'); return; }
   if (/^Arrow|Space/.test(c)) e.preventDefault(); if (e.repeat) return; keys.add(c);
-  if (c === 'Space') dashWant = .14; if (c === 'Digit1') G.flask(); if (c === 'KeyF') { if (S.bag.length < BAG && drops.some(d => Math.hypot(d.tx - hero.x, d.tz - hero.z) < 4.5)) takeNear(); else if (Math.hypot(stash.x - hero.x, stash.z - hero.z) < 3) ui.show('chest'); } if (c === 'KeyG') G.next(); if (c === 'KeyK') ui.toggle('tree'); if (c === 'KeyI') ui.toggle('inv');
+  if (c === 'Space') dashWant = .14; if (c === 'Digit1') G.flask(); if (c === 'KeyF') { if (S.bag.length < BAG && drops.some(d => Math.hypot(d.tx - hero.x, d.tz - hero.z) < 4.5)) takeNear(); else if (Math.hypot(G.stash.x - hero.x, G.stash.z - hero.z) < 3) ui.show('chest'); } if (c === 'KeyG') G.next(); if (c === 'KeyK') ui.toggle('tree'); if (c === 'KeyI') ui.toggle('inv');
   if (c === 'KeyM') ui.say(snd.toggle() ? 'Dźwięk włączony' : 'Dźwięk wyłączony');
 });
 addEventListener('keyup', e => keys.delete(e.code));
@@ -109,32 +111,44 @@ $('copy').onclick = async () => { try { await navigator.clipboard.writeText(JSON
 show();
 
 const wish = { x: 0, z: 0 }, focus = new THREE.Vector3(0, 0, 0), R2 = Math.SQRT1_2, IDLE = () => ({ wave: 0, state: 'idle', queue: [], boons: [], kills: 0, time: 0, t: 0 });
-Object.assign(G, { stash, hero, fx, snd, scene, world, camera, P, aim, bells, wish, ui, paused: false, shake: v => { shake = Math.max(shake, v); }, goal: g => { goal = g; }, press: s => { snd.start(); if (s === 'dash') dashWant = .14; else cast(s); } });
+Object.assign(G, { stash: first.stash, hero, fx, snd, scene, camera, P, aim, wish, ui, paused: false, shake: v => { shake = Math.max(shake, v); }, goal: g => { goal = g; }, press: s => { snd.start(); if (s === 'dash') dashWant = .14; else cast(s); } });
 G.run = IDLE(); recalc();
 // Caly ekwipunek jest widoczny na postaci
 G.gear = () => { const w = S.cls === 'war', it = S.eq.wand || { kind: w ? 'sword' : 'wand', tier: 0, rar: 0 }, m = itemModel(it, w), o = S.eq.off && itemModel(S.eq.off, w); m.userData.kind = it.kind; if (o) o.userData.kind = S.eq.off.kind; G.hero.equip(m, o); dress(G.hero, S.eq); };
 G.gear();
-const store = () => { const r = G.run; S.run = r.wave ? { wave: r.wave, seed: 0, kills: r.kills, time: r.time, flask: G.vit.flask, boons: r.boons.map(b => b[0]) } : null; saveHero(); };
+const store = () => { const r = G.run; S.run = r.wave ? { wave: r.wave, seed: r.seed, goal: r.goal, trials: r.trials, reward: r.reward, gift: r.gift, done: r.done, kills: r.kills, time: r.time, flask: G.vit.flask, boons: r.boons.map(b => b[0]) } : null; saveHero(); };
 function wipe() { clearMonsters(); clearSkills(); clearLoot(); fx.clear(); G.jobs.length = 0; release(); dashWant = 0; }
 function newHero() { hero.dispose(); hero = G.hero = new Hero(scene, S.cls === 'war'); hero.z = 2; G.gear(); }
 G.start = (i, c) => { // nowa postac albo zapis z wybranego miejsca
-  snd.start(); wipe(); openSlot(i, c); const s = S.run; G.run = IDLE(); if (s) Object.assign(G.run, { wave: s.wave - 1, kills: s.kills, time: s.time, boons: s.boons.map(n => BOONS.find(b => b[0] === n)) }); G.vit = null; recalc(); if (s) G.vit.flask = s.flask; newHero(); ui.show(null); $('hint').classList.remove('gone'); setTimeout(() => $('hint').classList.add('gone'), 16000); startWave();
+  snd.start(); wipe(); openSlot(i, c); const s = S.run; G.run = IDLE(); if (s) Object.assign(G.run, { wave: s.wave, goal: s.goal, trials: s.trials, reward: s.reward, gift: s.gift, done: s.done, seed: s.seed, kills: s.kills, time: s.time, boons: s.boons.map(n => BOONS.find(b => b[0] === n)) }); G.vit = null; recalc(); if (s) G.vit.flask = s.flask; newHero(); ui.show(null); $('hint').classList.remove('gone'); setTimeout(() => $('hint').classList.add('gone'), 16000); if (s) { if (s.wave % 5 === 0) G.run.goal = 'boss'; else if (s.goal === 'boss') G.run.goal = 'przebij'; loadStage(s.done); } else startStage();
 };
-G.toMenu = () => { closeSlot(); wipe(); G.run = IDLE(); G.vit.life = G.vit.maxLife; hero.x = 0; hero.z = 2; hero.vx = hero.vz = 0; ui.show('menu'); };
-function compose(w) {
-  const q = [], n = Math.round(9 + w * 2.1), pool = [['imp', 6], ['caster', w > 1 ? 2.4 : 0], ['bomb', w > 2 ? 2 : 0], ['brute', w > 3 ? 1.1 + w * .03 : 0]], sum = pool.reduce((a, b) => a + b[1], 0);
-  for (let i = 0; i < Math.min(n, 60); i++) { let r = rnd(sum), t = 'imp'; for (const [k, v] of pool) { if ((r -= v) < 0) { t = k; break; } } q.push([t, w > 2 && i % Math.max(6, 14 - Math.floor(w / 3)) === 5]); }
-  return q;
+G.toMenu = () => { if (G.run.done) sweep(); closeSlot(); wipe(); G.run = IDLE(); G.vit.life = G.vit.maxLife; backdrop(); ui.show('menu'); };
+// Nowa plansza: stara znika, bohater staje w sali startowej
+function light(t) { scene.background.set(t.fog); scene.fog.color.set(t.fog); sun.color.set(t.sun); hemi.color.set(t.sky); hemi.groundColor.set(t.ground); for (const l of torchLights) l.color.set(t.fire); flame.set(t.fire); }
+function place() { hero.x = 0; hero.z = 2; hero.vx = hero.vz = 0; hero.bInit = false; hero.cape.first = true; focus.set(0, 0, 0); ui.sweepLabels(); }
+function loadStage(done) {
+  dropStage(G.level); wipe(); const r = G.run, L = buildStage(scene, r.wave, r.seed, { goal: r.goal, trials: r.trials }, done); G.stash = L.stash; light(L.world.theme); place(); G.world.updateFlow(0, 2); G.world.reveal(0, 2); flowT = 0; r.state = done ? 'clear' : 'play'; G.vit.safe = 1.2;
+  const boss = r.goal === 'boss'; ui.say(done ? 'Wybierz bramę' : boss ? TYPES[bossOf(r.wave)].n : `Plansza ${r.wave}: ${GOALS[r.goal].n}`, true); if (done) $('say').classList.add('low'); if (boss && !done) snd.bell(.4);
 }
-function startWave() {
-  const r = G.run; sweep(); r.wave++; r.state = 'count'; r.t = 1.6; const boss = r.wave % 5 === 0, id = r.wave % 10 === 5 ? 'hromgar' : 'zarna';
-  G.vit.life = Math.min(G.vit.maxLife, G.vit.life + G.vit.maxLife * .25); store();
-  r.queue = boss ? [[id, false]] : compose(r.wave); ui.say(boss ? TYPES[id].n : `Fala ${r.wave}`, true); if (boss) { r.t = 2.4; snd.bell(.4); }
+function backdrop() { dropStage(G.level); const a = buildArena(scene); arenaStage(a.world, a.stash, a.bells); G.stash = a.stash; light(a.world.theme); place(); }
+function startStage(o = { goal: 'przebij', trials: [], reward: null }) {
+  const r = G.run; sweep(); r.wave++; Object.assign(r, { goal: o.goal, trials: o.trials, reward: o.reward, seed: Math.floor(Math.random() * 4e9), done: false, gift: false }); G.vit.life = Math.min(G.vit.maxLife, G.vit.life + G.vit.maxLife * .25); store(); loadStage(false);
 }
-G.next = () => { const r = G.run; if (ui.open) return; if (r.state === 'idle') startWave(); else if (r.state === 'clear') ui.boons(b => { r.boons.push(b); recalc(); startWave(); }); };
-G.restart = () => { ui.show(null); wipe(); G.run = IDLE(); recalc(); Object.assign(G.vit, { life: G.vit.maxLife, mana: S.cls === 'war' ? 0 : G.vit.maxMana, shield: 0, safe: 1, haste: 0, flask: 3, charge: 0 }); hero.x = 0; hero.z = 2; hero.vx = hero.vz = 0; hero.bInit = false; hero.cape.first = true; startWave(); };
+// Cel osiagniety albo stracony: nagroda i otwarte bramy
+G.done = ok => {
+  const r = G.run; r.state = 'clear'; r.done = true; S.best = Math.max(S.best, r.wave); snd.bell(.7); let t = ok ? r.goal === 'boss' ? 'Boss pokonany' : 'Cel osiągnięty' : r.goal === 'dzwon' ? 'Dzwon rozbity, nagroda przepadła' : 'Skarbnik uciekł, nagroda przepadła';
+  if (ok && r.reward) {
+    const n = r.trials.length, lvl = r.wave + Math.floor(S.lvl / 3); t += `: ${REWARDS[r.reward].toLowerCase()}`;
+    if (r.reward === 'pyl') { const d = dustFor(r.wave, n); S.dust += d; t += ` +${d}`; snd.loot(1); } if (r.reward === 'wezel') { S.pts++; snd.level(); } if (r.reward === 'dar') { r.gift = true; t += ' przy bramie'; }
+    if (r.reward === 'rzadki' || r.reward === 'unikat') { const it = makeItem(S.cls, lvl, mod('mf') + n * 60, 2, r.reward === 'rzadki' ? 2 : Math.random() < .55 ? 3 : 4); dropItem(hero.x, hero.z, it); snd.loot(it.rar); }
+  }
+  ui.say(t, true); $('say').classList.add('low'); store();
+};
+G.enter = g => { if (!g || ui.open || G.run.state !== 'clear') return; const r = G.run, add = b => { r.boons.push(b); recalc(); }, on = () => ui.boons(b => { add(b); startStage(g); }); if (r.gift) ui.boons(b => { add(b); r.gift = false; on(); }, true); else on(); };
+G.next = () => { const g = nearGate(G.level); if (g) G.enter(g); };
+G.restart = () => { ui.show(null); wipe(); G.run = IDLE(); recalc(); Object.assign(G.vit, { life: G.vit.maxLife, mana: S.cls === 'war' ? 0 : G.vit.maxMana, shield: 0, safe: 1, haste: 0, flask: 3, charge: 0 }); startStage(); };
 G.killed = e => {
-  const r = G.run, v = G.vit; r.kills++; snd.crush(e.T.boss || e.type === 'brute'); rollDrops(e); event('kill', { x: e.x, z: e.z }); G.heal(mod('leech')); v.charge += e.T.boss ? 2 : e.elite ? .4 : .055; while (v.charge >= 1) { v.charge--; if (v.flask < 3) v.flask++; } if (v.flask >= 3) v.charge = 0;
+  const r = G.run, v = G.vit; r.kills++; snd.crush(e.T.boss || e.T.still || e.type === 'brute'); if (r.state === 'play' && G.trial('wybuch') && !e.T.boss && !e.T.still && e.type !== 'bomb' && e.type !== 'swarm' && G.jobs.length < 40) danger(e.x, e.z, 2, .95, 9 * 1.1 ** (r.wave - 1)); rollDrops(e); event('kill', { x: e.x, z: e.z }); G.heal(mod('leech')); v.charge += e.T.boss ? 2 : e.elite ? .4 : e.type === 'swarm' ? .015 : .055; while (v.charge >= 1) { v.charge--; if (v.flask < 3) v.flask++; } if (v.flask >= 3) v.charge = 0;
   S.xp += e.xp * (1 + mod('xp') / 100); let up = false;
   while (S.xp >= need()) { S.xp -= need(); S.lvl++; up = true; } // punkt za kazdy poziom
   if (up) { recalc(); v.life = v.maxLife; if (S.cls !== 'war') v.mana = v.maxMana; snd.level(); fx.ring(hero.x, hero.z, 4, .8, 0xffd080); ui.say(`Poziom ${S.lvl}. Masz punkt na węzły (K)`); for (let i = 0; i < 70; i++) { const a = rnd(TAU); fx.emit(hero.x + Math.cos(a), .1, hero.z + Math.sin(a), 0, rnd(2, 8), 0, 2.4, 1.6, .5, rnd(.5, 1.1), rnd(.1, .3)); } saveHero(); }
@@ -147,11 +161,8 @@ G.hit = (dmg, by) => {
   if (v.life <= 0) { v.life = 0; const r = G.run; r.state = 'dead'; S.best = Math.max(S.best, r.wave); S.run = null; saveHero(); for (let i = 0; i < 4; i++) G.later(i * .12, () => fx.explode(hero.x, 1, hero.z, .7)); G.later(1.3, () => ui.end(r)); }
 };
 function runStep(dt) {
-  const r = G.run, v = G.vit; v.mana = Math.min(v.maxMana, v.mana + (S.cls === 'war' ? 0 : 7 + mod('regen')) * dt); if (S.cls === 'war' && !G.enemies.length) v.mana = Math.max(0, v.mana - 3 * dt); v.safe -= dt; v.haste -= dt; v.shield = Math.max(0, v.shield - dt * 2); if (r.state === 'count' || r.state === 'fight') r.time += dt;
-  if (r.state === 'count' && (r.t -= dt) <= 0) { r.state = 'fight'; r.t = 0; }
-  if (r.state !== 'fight') return; r.t -= dt;
-  if (r.queue.length && G.enemies.length < 36 && (r.t <= 0 || G.enemies.length < 3)) { r.t = 2.4; for (let i = 0; i < 5 + r.wave * .35 && r.queue.length; i++) { let x, z, k = 0; do { const a = rnd(TAU), d = rnd(8, 15); x = hero.x + Math.cos(a) * d; z = hero.z + Math.sin(a) * d; } while ((!world.free(x, z, 1.4)) && ++k < 60); if (k >= 60) { x = rnd(-9, 9); z = rnd(-9, 9); } const [t, el] = r.queue.shift(); spawn(t, x, z, r.wave, el); } }
-  if (!r.queue.length && !G.enemies.length) { r.state = 'clear'; S.best = Math.max(S.best, r.wave); saveHero(); ui.say(r.wave % 5 ? `Fala ${r.wave} ukończona` : 'Boss pokonany. Zbierz łupy', true); }
+  const r = G.run, v = G.vit; v.mana = Math.min(v.maxMana, v.mana + (S.cls === 'war' ? 0 : 7 + mod('regen')) * dt); if (S.cls === 'war' && !G.enemies.some(e => !e.asleep)) v.mana = Math.max(0, v.mana - 3 * dt); v.safe -= dt; v.haste -= dt; v.shield = Math.max(0, v.shield - dt * 2);
+  if (r.state === 'play') r.time += dt; updateStage(G.level, dt);
 }
 function input() {
   // Osie ekranu obrocone o 45 stopni wzgledem swiata
@@ -162,6 +173,7 @@ function input() {
   if (!goal) return;
   const dx = goal.x - hero.x, dz = goal.z - hero.z, d = Math.hypot(dx, dz);
   if (goal.drop && d < 1.3) { if (drops.includes(goal.drop)) take(goal.drop); goal = null; return; }
+  if (goal.gate && d < 2.2) { const g = goal.gate; goal = null; G.enter(g); return; }
   if (goal.stash && d < 1.7) { goal = null; ui.show('chest'); return; }
   if (d < .12) { goal = null; return; }
   const k = Math.min(1, Math.sqrt(2 * P.decel * .8 * d) / P.speed); wish.x = dx / d * k; wish.z = dz / d * k; // wyhamuj dokladnie w punkcie
@@ -171,16 +183,16 @@ function update(dt) {
   updateAim(); hero.aim = Math.atan2(aim.x - hero.x, aim.z - hero.z); G.time += dt;
   Object.assign(Q, P); Q.speed = P.speed * (1 + (mod('ms') + (G.vit.haste > 0 ? mod('dash.haste') : 0)) / 100);
   input(); if (dashWant > 0) { dashWant -= dt; if (doDash()) dashWant = 0; }
-  const n = Math.ceil(dt * 120); for (let i = 0; i < n; i++) { input(); hero.physics(dt / n, wish, world, Q); }
+  const n = Math.ceil(dt * 120); for (let i = 0; i < n; i++) { input(); hero.physics(dt / n, wish, G.world, Q); }
   if (goal && !moveHeld) { goal.t += dt; if (goal.t > .3) { const d = Math.hypot(goal.x - hero.x, goal.z - hero.z); if (d > goal.d - .15) goal = null; else { goal.t = 0; goal.d = d; } } }
   if (ui.open !== 'menu') { if (fireHeld) cast('ppm'); for (const k in KEYS) if (keys.has(k)) cast(k); }
   hero.animate(dt, P, (x, z, k) => { snd.step(k, hero.war); for (let i = 0; i < 4; i++) fx.emit(x, .06, z, rnd(-1, 1), rnd(.2, .9), rnd(-1, 1), .1, .12, .11, rnd(.25, .5), rnd(.2, .45), .4); });
-  hero.show(G.vit.life > 0); if ((flowT -= dt) < 0) { flowT = .25; world.updateFlow(hero.x, hero.z); }
+  hero.show(G.vit.life > 0); if ((flowT -= dt) < 0) { flowT = .25; G.world.updateFlow(hero.x, hero.z); G.world.reveal(hero.x, hero.z); }
   updateSkills(dt); updateMonsters(dt); runStep(dt);
   const due = G.jobs.filter(j => (j.t -= dt) <= 0); if (due.length) { G.jobs = G.jobs.filter(j => j.t > 0); for (const j of due) j.f(); }
-  for (const b of bells) { b.vx += (-b.ax * 26 - b.vx * .9) * dt; b.vz += (-b.az * 26 - b.vz * .9) * dt; b.ax += b.vx * dt * .35; b.az += b.vz * dt * .35; b.sw.rotation.set(-(b.ax * R2 + b.az * R2), 0, b.ax * R2 - b.az * R2); }
-  if (Math.random() < dt * 22) fx.emit(hero.x + rnd(-15, 15), rnd(-3, 1), hero.z + rnd(-15, 15), rnd(-.6, .6), rnd(.8, 2.4), rnd(-.6, .6), 2, .55, .14, rnd(2, 4), rnd(.06, .14), .15);
-  for (const t of world.torches) if (Math.random() < dt * 28) fx.emit(t.x + rnd(-.2, .2), 1.2, t.z + rnd(-.2, .2), rnd(-.2, .2), rnd(.8, 2), rnd(-.2, .2), 1.5, rnd(.35, .6), .08, rnd(.35, .8), rnd(.25, .6), 1);
+  const world = G.world; for (const b of G.bells) { b.vx += (-b.ax * 26 - b.vx * .9) * dt; b.vz += (-b.az * 26 - b.vz * .9) * dt; b.ax += b.vx * dt * .35; b.az += b.vz * dt * .35; b.sw.rotation.set(-(b.ax * R2 + b.az * R2), 0, b.ax * R2 - b.az * R2); }
+  if (Math.random() < dt * 22) fx.emit(hero.x + rnd(-15, 15), rnd(-3, 1), hero.z + rnd(-15, 15), rnd(-.6, .6), rnd(.8, 2.4), rnd(-.6, .6), flame.r * 2, flame.g * 2, flame.b * 2, rnd(2, 4), rnd(.06, .14), .15);
+  for (const t of world.torches) if (Math.random() < dt * 28) fx.emit(t.x + rnd(-.2, .2), 1.2, t.z + rnd(-.2, .2), rnd(-.2, .2), rnd(.8, 2), rnd(-.2, .2), flame.r * 1.5, flame.g * rnd(1.4, 2.2), flame.b * 1.5, rnd(.35, .8), rnd(.25, .6), 1);
   world.torches.sort((a, b) => Math.hypot(a.x - hero.x, a.z - hero.z) - Math.hypot(b.x - hero.x, b.z - hero.z));
   torchLights.forEach((l, i) => { const t = world.torches[i]; if (!t) return; l.position.set(t.x, 1.9, t.z); l.intensity = 26 + Math.sin(fx.t * 11 + t.s) * 4 + Math.sin(fx.t * 23 + t.s * 2) * 3; });
   fx.update(dt); world.lava.material.uniforms.t.value = fx.t; world.lava.position.set(focus.x, -8, focus.z);
@@ -195,8 +207,8 @@ for (let i = 0; i < 150; i++) hero.animate(1 / 60, P, () => {}); // uloz tkaniny
 let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame); const real = (now - last) / 1000; last = now; if (real <= 0) return;
-  const dt = Math.min(real, .05); if (!G.paused) update(dt); updateLoot(G.paused ? 0 : dt); stash.a = damp(stash.a, ui.open === 'chest' ? 1.7 : 0, 9, dt); stash.lid.rotation.x = -stash.a; ui.hud(G.paused ? 0 : dt); ui.look(dt); composer.render();
+  const dt = Math.min(real, .05); if (!G.paused) update(dt); updateLoot(G.paused ? 0 : dt); const stash = G.stash; stash.a = damp(stash.a, ui.open === 'chest' ? 1.7 : 0, 9, dt); stash.lid.rotation.x = -stash.a; ui.hud(G.paused ? 0 : dt); ui.look(dt); composer.render();
 }
 requestAnimationFrame(frame);
-window.gra = { get hero() { return hero; }, composer, renderer, mouse, camera, world, P, G, S, keys, bells, update, spawn, hurt, cast, cds, dash, ui, drops, take, dropItem, recalc, fx, load, gfx, applyGfx };
+window.gra = { get hero() { return hero; }, get world() { return G.world; }, composer, renderer, mouse, camera, P, G, S, keys, startStage, loadStage, update, spawn, hurt, cast, cds, dash, ui, drops, take, dropItem, recalc, fx, load, gfx, applyGfx };
 ui.show('menu');

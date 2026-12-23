@@ -44,3 +44,12 @@ export const fits = (mods, cls) => Object.keys(mods).every(k => { const p = k.sp
 export const BOONS = [['Dodatkowa forma', 2, { 'fire.proj': 1 }], ['Gorący piec', 0, { 'el.ogień': 25 }], ['Zimny świt', 0, { 'el.zimno': 25 }], ['Burzowy front', 0, { 'el.burza': 25 }], ['Hartowana skóra', 0, { life: 30, armor: 15 }], ['Głęboka studnia', 0, { mana: 25, regen: 3 }], ['Szybkie dłonie', 1, { cast: 18 }], ['Lekkie buty', 0, { ms: 10 }], ['Zapasowy oddech', 2, { 'dash.charges': 1 }],
   ['Krwawy brąz', 1, { leech: 3 }], ['Ostre krawędzie', 1, { crit: 8, critd: 25 }], ['Rwący prąd', 1, { 'chain.chain': 2 }], ['Drugie bicie', 2, { 'nova.echo': 1 }], ['Ciężkie chmury', 1, { 'rain.proj': 4 }], ['Iskry w sianie', 1, { 'fire.split': 3 }], ['Sroczy nos', 0, { mf: 35 }], ['Kocia czujność', 1, { 'dash.nova': 120 }], ['Pęd', 1, { cdr: 15 }], ['Szał hutnika', 2, { 'all.dmg': 35, life: -15 }], ['Płonące strzępy', 1, { 'fire.burn': 40 }], ['Wielki rozmach', 1, { 'all.area': 20 }], ['Mistrzowski dotyk', 2, { 'all.lvl': 3 }],
   ['Kuta stal', 0, { 'el.fizyczne': 25 }], ['Długie ostrze', 1, { 'slash.wave': 2 }], ['Otwarta rana', 1, { 'slash.bleed': 45 }], ['Drżąca ziemia', 1, { 'quake.echo': 2 }], ['Niekończący się młyn', 1, { 'spin.dur': 1 }], ['Druga kotwica', 2, { 'anchor.proj': 1 }], ['Kolczuga z cierni', 0, { thorns: 25, armor: 10 }], ['Para toporów', 1, { 'toss.proj': 2 }]];
+
+// Plansze: cel, utrudnienia i nagroda, ktore gracz wybiera brama
+export const GOALS = {
+  przebij: { n: 'Przebij się', d: 'Pokonaj straż przy bramie.' }, dzwon: { n: 'Obroń dzwon', d: 'Nie daj rozbić dzwonu przez 40 sekund.' }, piece: { n: 'Zniszcz piece', d: 'Rozbij trzy piece, z których wychodzą wrogowie.' },
+  czas: { n: 'Przetrwaj', d: 'Utrzymaj się w sali przez 60 sekund.' }, skarb: { n: 'Dopadnij skarbnika', d: 'Masz 60 sekund, odkąd Cię zauważy.' }, boss: { n: 'Boss', d: 'Pokonaj go, żeby otworzyć bramy.' },
+};
+export const TRIALS = { wybuch: ['Wybuchowe truchła', 'Zabici wrogowie po chwili wybuchają.'], peka: ['Pękająca podłoga', 'Pod Tobą pęka podłoga i wypływa metal.'], pospiech: ['Pośpiech', 'Wrogowie biegają i atakują szybciej.'], orszak: ['Orszak', 'Znacznie więcej elitarnych wrogów.'] };
+export const REWARDS = { pyl: 'Pył', rzadki: 'Rzadki przedmiot', dar: 'Wielki dar', wezel: 'Punkt na węzły', unikat: 'Unikat lub część zestawu' };
+export const dustFor = (w, n) => Math.round((25 + w * 6) * (1 + n * .75));

@@ -61,7 +61,7 @@ export function generate(seed, opt = {}) {
     let next = null;
     for (let k = 0; k < 30 && !next; k++) {
       const end = i === count - 1, d = k > 18 || r() < .55 ? main : perp[ri(0, 1)];
-      next = attach(cur, d, end ? opt.boss ? { hw: 10, hh: 10, shape: 1, type: 'boss' } : { hw: 6, hh: 6, shape: 1, type: 'exit' } : spec(), false);
+      next = attach(cur, d, end ? opt.boss || opt.hall ? { hw: 10, hh: 10, shape: 1, type: opt.boss ? 'boss' : 'hall' } : { hw: 7, hh: 7, shape: 1, type: 'exit' } : spec(), false);
     }
     if (!next) return generate(seed + 7919, opt);
     cur = next; chain.push(cur);
@@ -144,21 +144,22 @@ export class World {
     }
   }
   // Pole przeplywu do gracza (BFS), z niego korzystaja wszystkie potwory
-  updateFlow(px, pz) {
-    const f = this.flow, q = this.queue; f.fill(-1);
+  updateFlow(px, pz) { this.field(px, pz, this.flow, 22); }
+  field(px, pz, f, max = 9999) {
+    const q = this.queue; f.fill(-1);
     const s = idx(Math.round(px / T) + N / 2, Math.round(pz / T) + N / 2);
     if (!this.grid[s]) return;
     let a = 0, b = 0; q[b++] = s; f[s] = 0;
-    while (a < b) { const i = q[a++]; if (f[i] > 22) break; for (const d of [1, -1, N, -N]) if (this.grid[i + d] && f[i + d] < 0) { f[i + d] = f[i] + 1; q[b++] = i + d; } }
+    while (a < b) { const i = q[a++]; if (f[i] > max) break; for (const d of [1, -1, N, -N]) if (this.grid[i + d] && f[i + d] < 0) { f[i + d] = f[i] + 1; q[b++] = i + d; } }
   }
   dist(x, z) { return this.flow[idx(Math.round(x / T) + N / 2, Math.round(z / T) + N / 2)]; }
-  steer(x, z) {
+  steer(x, z, f = this.flow) {
     const gx = Math.round(x / T) + N / 2, gz = Math.round(z / T) + N / 2;
-    let best = this.flow[idx(gx, gz)], bx = 0, bz = 0; if (best < 0) return null;
+    let best = f[idx(gx, gz)], bx = 0, bz = 0; if (best < 0) return null;
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
       if (!a && !b) continue;
       if (a && b && (!this.grid[idx(gx + a, gz)] || !this.grid[idx(gx, gz + b)])) continue;
-      const v = this.flow[idx(gx + a, gz + b)]; if (v >= 0 && v < best) { best = v; bx = a; bz = b; }
+      const v = f[idx(gx + a, gz + b)]; if (v >= 0 && v < best) { best = v; bx = a; bz = b; }
     }
     const tx = (gx + bx - N / 2) * T - x, tz = (gz + bz - N / 2) * T - z, l = Math.hypot(tx, tz) || 1;
     return [tx / l, tz / l];
@@ -205,13 +206,13 @@ export class World {
       if (!at0(gx - 1, gz) && !gap(-1, 0)) { this.tall[idx(gx - 1, gz)] = 1; wallAt(x - 1.4, z, false); }
     }
     for (const R of this.rooms) {
-      const p = this.pos(R), k = R.type === 'start' || R.type === 'side' ? 0 : 1 + Math.floor(r() * 3);
+      const p = this.pos(R), k = R.type !== 'mob' ? 0 : 1 + Math.floor(r() * 3);
       if (R.type === 'arena') {
         for (const [x, z] of [[22, -8], [22, 6], [21, 19], [6, 20], [-8, 20], [-21, 19]]) this.brazier(inst, M, x, z);
         for (const [x, z, s, lie] of [[-14, 9, 1.8, 0], [13, -13, 2.1, 0], [13, 12, 1.4, 1], [-6, -8, 1.3, 1]]) { inst.bell.push(lie ? M(x, s * .55, z, s, 2.2, 1.75) : M(x, 0, z, s, x)); this.solid(x, z, s * .68); }
         continue;
       }
-      if (R.type === 'boss') { for (let i = 0; i < 8; i++) { const a = i / 8 * TAU + .39; this.brazier(inst, M, p.x + Math.cos(a) * 15.5, p.z + Math.sin(a) * 15.5); } continue; }
+      if (R.type === 'boss' || R.type === 'hall') { for (let i = 0; i < 8; i++) { const a = i / 8 * TAU + .39; this.brazier(inst, M, p.x + Math.cos(a) * 15.5, p.z + Math.sin(a) * 15.5); } continue; }
       for (let i = 0; i < k; i++) {
         const x = p.x + (r() < .5 ? -1 : 1) * (R.hw - 2.2) * T * (.6 + r() * .4), z = p.z + (r() < .5 ? -1 : 1) * (R.hh - 2.2) * T * (.6 + r() * .4);
         if (Math.abs(x - p.x) < 4.5 || Math.abs(z - p.z) < 4.5 || !this.free(x, z, 1)) continue;
