@@ -43,7 +43,7 @@ export function itemModel(it, war) {
 let R, scene, cam; const icons = {};
 export function icon(it, war) {
   const k = keyOf(it, war) + it.rar; if (icons[k]) return icons[k];
-  if (!R) { R = new THREE.WebGLRenderer({ alpha: true, antialias: false }); R.setSize(48, 48); scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(24, 1, .1, 20); cam.position.z = 5.4; const s = new THREE.DirectionalLight(0xfff0dc, 3.2), b = new THREE.DirectionalLight(0x80b0ff, 1.6); s.position.set(-2, 3, 4); b.position.set(3, -1, 1); scene.add(s, b, new THREE.AmbientLight(0xffffff, 1)); }
+  if (!R) { R = new THREE.WebGLRenderer({ alpha: true, antialias: true }); R.setSize(96, 96); scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(24, 1, .1, 20); cam.position.z = 5.4; const s = new THREE.DirectionalLight(0xfff0dc, 3.2), b = new THREE.DirectionalLight(0x80b0ff, 1.6); s.position.set(-2, 3, 4); b.position.set(3, -1, 1); scene.add(s, b, new THREE.AmbientLight(0xffffff, 1)); }
   const g = itemModel(it, war), holder = new THREE.Group(), long = ['wand', 'staff', 'sword', 'axe', 'hammer'].includes(it.kind); holder.add(g); g.rotation.set(long ? 0 : .3, long ? .5 : it.kind === 'boots' ? .8 : -.45, 0); if (long) holder.rotation.z = -.75;
   scene.add(holder); holder.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(holder, true), z = b.getSize(new THREE.Vector3()), m = b.getCenter(new THREE.Vector3()), f = 2 / Math.max(z.x, z.y); holder.scale.setScalar(f); holder.position.copy(m).multiplyScalar(-f);
   R.render(scene, cam); scene.remove(holder); return icons[k] = R.domElement.toDataURL();

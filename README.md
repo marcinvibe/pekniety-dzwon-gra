@@ -18,13 +18,18 @@ Graf postaci to węzły połączone kablami. Klawisz lub zdarzenie wysyła impul
 
 Założone przedmioty zmieniają wygląd postaci. Skrzynia na arenie (F) mieści 60 przedmiotów, osobno dla każdej postaci. Każdy przedmiot można rozłożyć na pył (prawy przycisk), a za pył wylosować nowy.
 
+## Ustawienia
+
+Esc, potem „Ustawienia”, albo przycisk w menu głównym: obraz, kamera i ruch, głośność.
+
 ## Pliki
 
 - `js/main.js`: pętla gry, fale, sterowanie, obraz w niskiej rozdzielczości, parametry `TUNE`
 - `js/data.js`: klasy, umiejętności, opisy cech, dary
 - `js/graph.js`: wspomagacze, węzły logiczne, zasady łączenia
 - `js/skills.js`: kompilacja i wykonanie grafu
-- `js/editor.js`: edytor węzłów
+- `js/editor.js`: edytor węzłów, wybór węzłów, koszty
+- `js/nodeart.js`: modele 3D węzłów
 - `js/items.js`, `models.js`, `loot.js`: przedmioty, ich modele i ikony, łupy
 - `js/outfit.js`: wygląd postaci z założonych przedmiotów i podgląd 3D w ekwipunku
 - `js/sound.js`: dźwięki liczone przy starcie i pogłos

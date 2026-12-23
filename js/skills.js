@@ -14,20 +14,26 @@ const queue = [], mem = {}, live = []; // live: wszystko, co lata, krazy albo le
 // --- Kompilacja grafu: dla kazdej umiejetnosci zbieramy wspomagacze z calego kabla
 const FLAG = new Set(['ring', 'back', 'ret', 'homing', 'cursor', 'wild', 'pull']), INT = new Set(['proj', 'chain', 'pierce', 'fork', 'split', 'echo', 'wave', 'heal', 'manaHit']);
 export const rankVal = (k, v, lv) => typeof v !== 'number' || FLAG.has(k) || v < 0 || k === 'delay' ? v : INT.has(k) ? v + Math.floor((lv - 1) / 2) : Math.round(v * (1 + .2 * (lv - 1)) * 10) / 10;
+const costOf = (st, s, extra = 0, cut = 0) => s.mana * st.costMul * (1 + extra / 100) * Math.max(.1, 1 + (st.cost + cut) / 100);
 export function compile() {
   const g = S.graph; N = {}; outs = {}; heads = {}; for (const n of g.nodes) N[n.id] = { ...info(n.type), ...n };
   const ups = {}; for (const [a, p, b, q] of g.wires) { if (!N[a] || !N[b]) continue; if (q === 'mod') (ups[b] = ups[b] || []).push(a); else (outs[a + p] = outs[a + p] || []).push(b); }
   for (const id in N) { const n = N[id]; if (n.k !== 'skill') continue;
-    const s = SKILLS[n.id_ = n.type.split(':')[1]], st = { more: 1, costMul: 1, el: s.el, sups: [] }; for (const k in STAT) if (!(k in st)) st[k] = 0; for (const k in s.base || {}) st[k] += s.base[k];
-    const seen = new Set(), walk = i => { for (const u of ups[i] || []) if (!seen.has(u)) { seen.add(u); const v = SUP[N[u].type.split(':')[1]], lv = N[u].lv; st.sups.push(v[0]); for (const k in v[2]) { const x = rankVal(k, v[2][k], lv); if (k === 'more') st.more *= 1 + x / 100; else if (k === 'el') st.el = x; else st[k] += x; } st.costMul *= 1 + v[3] / 100; walk(u); } }; walk(+id);
+    const s = SKILLS[n.id_ = n.type.split(':')[1]], st = { more: 1, costMul: 1, el: s.el, sups: [], costs: [] }; for (const k in STAT) if (!(k in st)) st[k] = 0; for (const k in s.base || {}) st[k] += s.base[k];
+    const seen = new Set(), walk = i => { for (const u of ups[i] || []) if (!seen.has(u)) { seen.add(u); const v = SUP[N[u].type.split(':')[1]], lv = N[u].lv; st.sups.push(v[0]); for (const k in v[2]) { const x = rankVal(k, v[2][k], lv); if (k === 'more') st.more *= 1 + x / 100; else if (k === 'el') st.el = x; else st[k] += x; } st.costMul *= 1 + v[3] / 100; st.costs.push([v[0], v[3], v[2].cost || 0, v[2].cd ? rankVal('cd', v[2].cd, lv) : 0]); walk(u); } }; walk(+id);
     for (const k in STAT) if (k !== 'more' && k !== 'el') st[k] += mod(n.id_ + '.' + k); st.lvl += n.lv - 1 + mod('all.lvl'); st.area += mod('all.area'); n.st = st; n.s = s;
-    st.A = Math.sqrt(Math.max(.15, 1 + st.area / 100)); st.cost_ = s.mana * st.costMul * Math.max(.1, 1 + st.cost / 100); st.cd_ = s.cd / (1 + Math.max(-60, mod('cdr') + st.cd) / 100);
+    st.A = Math.sqrt(Math.max(.15, 1 + st.area / 100)); st.cost_ = costOf(st, s); st.cd_ = s.cd / (1 + Math.max(-60, mod('cdr') + st.cd) / 100);
     st.power = power() * s.k * (1 + .06 * st.lvl) * Math.max(.1, 1 + (st.dmg + mod('all.dmg') + mod('el.' + st.el)) / 100) * st.more;
   }
   for (const id in N) if (N[id].k === 'key') { const set = new Set(), done = new Set(), go = i => { for (const t of outs[i + 'cast'] || []) { if (N[t].k === 'skill') set.add(t); else if (!done.has(t)) { done.add(t); go(t); } } }; go(id); heads[id] = [...set]; }
 }
 G.compile = compile;
 export const nodeOf = id => N[id];
+// Koszty do pokazania w edytorze. Klawisz placi za wszystkie swoje umiejetnosci naraz
+export const beat = () => G.P.castRate / speed();
+export const costWith = (id, sup) => costOf(N[id].st, N[id].s, SUP[sup][3], SUP[sup][2].cost || 0);
+export const onKey = id => Object.keys(heads).some(k => heads[k].includes(String(id)) || heads[k].includes(+id));
+export function keyCost(code) { const h = [...new Set(Object.values(N).filter(n => n.type === 'key:' + code).flatMap(n => heads[n.id] || []))]; return { heads: h, cost: h.reduce((a, i) => a + N[i].st.cost_, 0), cd: h.length ? Math.max(beat(), ...h.map(i => N[i].st.cd_)) : 0, ready: h.filter(i => !(cds[i] > 0)).reduce((a, i) => a + N[i].st.cost_, 0) }; }
 export const bar = () => Object.values(N).filter(n => n.k === 'key').map(n => ({ code: n.type.split(':')[1], heads: heads[n.id] || [], st: h => N[h].st })).filter(b => b.heads.length);
 
 // --- Impulsy. Nie ma limitu wezlow ani polaczen; pula tylko pilnuje, zeby petla nie zawiesila gry

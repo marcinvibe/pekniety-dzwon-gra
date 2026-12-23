@@ -101,7 +101,7 @@ export function dress(hero, eq) {
 // Podglad w ekwipunku: ta sama postac, sfotografowana od przodu
 let R, cam;
 export function portrait(canvas, hero, scene, dt, turn, near) {
-  if (!R) { R = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: false }); R.setSize(canvas.width, canvas.height, false); cam = new THREE.PerspectiveCamera(24, canvas.width / canvas.height, .1, 30); cam.layers.set(1); }
+  if (!R) { R = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true }); R.setSize(canvas.width, canvas.height, false); cam = new THREE.PerspectiveCamera(24, canvas.width / canvas.height, .1, 30); cam.layers.set(1); }
   const was = [hero.vx, hero.vz, hero.spinT, hero.aim, hero.cast]; hero.vx = hero.vz = hero.spinT = 0; hero.aim = hero.yaw; hero.animate(dt, { turn: 15 }, () => {}); [hero.vx, hero.vz, hero.spinT, hero.aim, hero.cast] = was; // pauza zatrzymuje gre, ale postac oddycha
   const keep = [scene.background, scene.fog], set = o => o.layers.enable(1); hero.root.traverse(set); hero.cape.mesh.traverse(set); hero.braidMesh.traverse(set); scene.traverse(o => { if (o.isHemisphereLight || o.isDirectionalLight) set(o); });
   const top = hero.war ? 1 : 0, a = hero.yaw + turn, d = 6.6 + top * .5 - near * 3.8, y = 1.24 + top * .1 + near * .55; cam.position.set(hero.x + Math.sin(a) * d, y + .5, hero.z + Math.cos(a) * d); cam.lookAt(hero.x, y, hero.z); scene.background = scene.fog = null; R.render(scene, cam); [scene.background, scene.fog] = keep;

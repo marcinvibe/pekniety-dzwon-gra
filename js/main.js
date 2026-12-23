@@ -3,7 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { clamp, damp, rnd, TAU } from './util.js';
+import { clamp, damp, rnd, TAU, GRID, smoothTex } from './util.js';
 import { initWorldMaterials } from './world.js';
 import { buildArena } from './arena.js';
 import { Hero } from './hero.js';
@@ -23,14 +23,25 @@ import { ui } from './ui.js';
 const $ = id => document.getElementById(id);
 // Parametry ruchu: domyslne wartosci, zakres suwaka, opis
 const TUNE = {
+  zoom: [16, 9, 32, .5, 'Oddalenie kamery'],
   speed: [6.4, 3, 11, .1, 'Prędkość biegu'], accel: [42, 8, 120, 1, 'Rozpędzanie'], decel: [50, 8, 140, 1, 'Hamowanie'], turn: [15, 4, 35, .5, 'Szybkość obrotu'],
   castMove: [.72, 0, 1, .02, 'Bieg podczas rzutu'], castRate: [.42, .18, .9, .02, 'Odstęp między rzutami'], ball: [17, 8, 32, .5, 'Prędkość kuli'],
   dash: [5.2, 2, 10, .1, 'Długość zrywu'], camLag: [7, 2, 25, .5, 'Sztywność kamery'], lead: [.17, 0, .5, .01, 'Wyprzedzanie kamery'], peek: [.09, 0, .25, .01, 'Kamera za kursorem'],
-  res: [270, 160, 540, 10, 'Rozdzielczość obrazu (linie)'],
 };
 const KEY = 'pekniety-dzwon-ruch', P = {};
 for (const k in TUNE) P[k] = TUNE[k][0];
 try { const s = JSON.parse(localStorage.getItem(KEY)); for (const k in TUNE) if (Number.isFinite(s?.[k])) P[k] = clamp(s[k], TUNE[k][1], TUNE[k][2]); } catch { /* brak zapisu */ }
+
+// Obraz: domyslny wybor, nazwa, opis, mozliwosci. Osobny klucz zapisu, zeby dawna niska rozdzielczosc nie wrocila
+const GFX = {
+  pix: [2, 'Pikseloza', 'Wielkość pikseli na ekranie.', [['Mocna', 240], ['Średnia', 360], ['Lekka', 540], ['Brak', 0]]],
+  edge: [1, 'Wygładzanie krawędzi', 'Usuwa schodki z krawędzi postaci i kamieni.', [['Nie', 0], ['Tak', 4]]],
+  tex: [0, 'Tekstury', 'Ostre jak na starej konsoli albo rozmyte.', [['Ostre', 0], ['Miękkie', 1]]],
+  jit: [1, 'Drżenie krawędzi', 'Modele lekko drżą w ruchu, jak na PS1.', [['Brak', 4000], ['Lekkie', 400], ['Mocne', 240]]],
+  dit: [1, 'Ziarno kolorów', 'Mniej barw i kropkowane przejścia.', [['Brak', 255], ['Lekkie', 40], ['Mocne', 22]]],
+};
+const GKEY = 'pekniety-dzwon-obraz', gfx = {}, opt = k => GFX[k][3][gfx[k]][1]; for (const k in GFX) gfx[k] = GFX[k][0];
+try { const s = JSON.parse(localStorage.getItem(GKEY)); for (const k in GFX) if (GFX[k][3][s?.[k]]) gfx[k] = s[k]; } catch { /* brak zapisu */ }
 
 const renderer = new THREE.WebGLRenderer({ canvas: $('view'), powerPreference: 'high-performance', antialias: false });
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x120f12); scene.fog = new THREE.Fog(0x120f12, 16, 44);
@@ -40,24 +51,27 @@ const sun = new THREE.DirectionalLight(0xffe8d0, 2.6); sun.position.set(9, 16, 5
 const torchLights = Array.from({ length: 5 }, () => { const l = new THREE.PointLight(0xff8a40, 0, 13, 1.5); scene.add(l); return l; });
 initWorldMaterials();
 const { world, bells, stash } = buildArena(scene), fx = new Fx(scene), snd = new Sound(); let hero = new Hero(scene); hero.z = 2;
-// Obraz liczymy w niskiej rozdzielczosci, z 15-bitowym kolorem i ditheringiem 4x4
+// Obraz liczymy w obnizonej rozdzielczosci, z ograniczona paleta i ditheringiem 4x4
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }));
 const grade = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, h: { value: 0 } }, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}',
-  fragmentShader: `varying vec2 u;uniform sampler2D tDiffuse;uniform float h;float b2(vec2 a){a=floor(a);return fract(a.x/2.+a.y*a.y*.75);}
+  uniforms: { tDiffuse: { value: null }, h: { value: 0 }, lv: { value: 40 } }, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}',
+  fragmentShader: `varying vec2 u;uniform sampler2D tDiffuse;uniform float h,lv;float b2(vec2 a){a=floor(a);return fract(a.x/2.+a.y*a.y*.75);}
   void main(){vec2 d=u-.5;float r=dot(d,d);vec3 c=texture2D(tDiffuse,u).rgb;c=mix(c*(1.-r*.6),vec3(.65,.04,.02),clamp(h*r*2.2,0.,.8));
-  float m=b2(gl_FragCoord.xy*.5)*.25+b2(gl_FragCoord.xy);gl_FragColor=vec4(floor(c*24.+m*.9)/24.,1.);}` });
+  float m=b2(gl_FragCoord.xy*.5)*.25+b2(gl_FragCoord.xy);gl_FragColor=vec4(floor(c*lv+m*.9)/lv,1.);}` });
 composer.addPass(new RenderPass(scene, camera)); composer.addPass(new OutputPass()); composer.addPass(grade);
-let shownRes = 0;
-function resize() {
-  const w = innerWidth || 1, h = innerHeight || 1, H = shownRes = Math.round(P.res), W = Math.max(2, Math.round(H * w / h)); renderer.setPixelRatio(1); renderer.setSize(W, H, false); composer.setPixelRatio(1); composer.setSize(W, H);
+function resize() { // piksel obrazu to zawsze cala liczba pikseli ekranu, wiec siatka jest rowna
+  const w = innerWidth || 1, h = innerHeight || 1, dpr = Math.min(devicePixelRatio || 1, 2), k = opt('pix') ? Math.max(1, Math.round(h * dpr / opt('pix'))) : 1, H = Math.max(2, Math.round(h * dpr / k)), W = Math.max(2, Math.round(w * dpr / k)); renderer.setPixelRatio(1); renderer.setSize(W, H, false); composer.setPixelRatio(1); composer.setSize(W, H);
   camera.aspect = w / h; camera.fov = w < h ? 52 : 36; camera.updateProjectionMatrix(); fx.mat.uniforms.px.value = H / (2 * Math.tan(camera.fov * Math.PI / 360));
 }
-addEventListener('resize', resize); resize();
+function applyGfx() {
+  for (const t of [composer.renderTarget1, composer.renderTarget2]) if (t.samples !== opt('edge')) { t.samples = opt('edge'); t.dispose(); }
+  smoothTex(!!opt('tex')); GRID.value.set(opt('jit'), opt('jit') * 9 / 16); grade.uniforms.lv.value = opt('dit'); resize();
+}
+addEventListener('resize', resize); applyGfx();
 
 // Sterowanie
 const keys = new Set(), mouse = new THREE.Vector2(0, .2), ray = new THREE.Raycaster(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), aim = new THREE.Vector3();
-let moveHeld = false, fireHeld = false, goal = null, zoom = 16, zoomNow = 16, shake = 0, dashWant = 0;
+let moveHeld = false, fireHeld = false, goal = null, zoomNow = P.zoom, shake = 0, dashWant = 0;
 const point = e => mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2);
 $('view').addEventListener('pointerdown', e => { snd.start(); if (ui.open) return; point(e); try { $('view').setPointerCapture(e.pointerId); } catch { /* nieaktywny wskaznik */ } if (e.button === 2) fireHeld = true; else if (e.button === 0) { moveHeld = true; updateAim(); fx.ring(aim.x, aim.z, .55, .4, 0x7fe0cc, 1); } });
 addEventListener('pointermove', point);
@@ -65,27 +79,34 @@ addEventListener('pointerup', e => { if (e.button === 2) fireHeld = false; if (e
 const release = () => { keys.clear(); moveHeld = fireHeld = false; goal = null; };
 addEventListener('pointercancel', release); addEventListener('blur', release);
 addEventListener('contextmenu', e => { if (!e.target.matches?.('textarea,input')) e.preventDefault(); });
-$('view').addEventListener('wheel', e => { zoom = clamp(zoom + Math.sign(e.deltaY) * 1.5, 9, 26); e.preventDefault(); }, { passive: false });
+$('view').addEventListener('wheel', e => { P.zoom = clamp(P.zoom + Math.sign(e.deltaY) * 1.5, TUNE.zoom[1], TUNE.zoom[2]); show(); save(); e.preventDefault(); }, { passive: false });
 addEventListener('keydown', e => {
   const c = e.code; if (e.target.matches?.('textarea')) return; if (ui.open === 'tree' && editorKey(e)) return;
-  if (e.target.matches?.('input') && !/^Key[WASD]$/.test(c) || e.ctrlKey || e.metaKey || ui.open === 'menu') return; snd.start();
-  if (c === 'Escape' && !e.repeat) { if (ui.open === 'boon' || ui.open === 'end') return; ui.show(ui.open ? null : 'pause'); return; }
-  if (ui.open) { const d = /^Digit([123])$/.exec(c); if (ui.open === 'boon' && d && !e.repeat) ui.pickBoon(d[1] - 1); if (c === 'KeyK' && !e.repeat) ui.toggle('tree'); if (c === 'KeyI' && !e.repeat) ui.toggle('inv'); return; }
+  if (e.target.matches?.('input') && c !== 'Escape' || e.ctrlKey || e.metaKey || ui.open === 'menu') return; snd.start();
+  if (c === 'Escape' && !e.repeat) { if (ui.open === 'boon' || ui.open === 'end') return; if (ui.open === 'opts') ui.back(); else ui.show(ui.open ? null : 'pause'); return; }
+  if (ui.open === 'opts') return; if (ui.open) { const d = /^Digit([123])$/.exec(c); if (ui.open === 'boon' && d && !e.repeat) ui.pickBoon(d[1] - 1); if (c === 'KeyK' && !e.repeat) ui.toggle('tree'); if (c === 'KeyI' && !e.repeat) ui.toggle('inv'); return; }
   if (/^Arrow|Space/.test(c)) e.preventDefault(); if (e.repeat) return; keys.add(c);
   if (c === 'Space') dashWant = .14; if (c === 'Digit1') G.flask(); if (c === 'KeyF') { if (S.bag.length < BAG && drops.some(d => Math.hypot(d.tx - hero.x, d.tz - hero.z) < 4.5)) takeNear(); else if (Math.hypot(stash.x - hero.x, stash.z - hero.z) < 3) ui.show('chest'); } if (c === 'KeyG') G.next(); if (c === 'KeyK') ui.toggle('tree'); if (c === 'KeyI') ui.toggle('inv');
-  if (c === 'KeyT') $('tune').hidden = !$('tune').hidden; if (c === 'KeyM') ui.say(snd.toggle() ? 'Dźwięk włączony' : 'Dźwięk wyłączony');
+  if (c === 'KeyM') ui.say(snd.toggle() ? 'Dźwięk włączony' : 'Dźwięk wyłączony');
 });
 addEventListener('keyup', e => keys.delete(e.code));
 function updateAim() { ray.setFromCamera(mouse, camera); ray.ray.intersectPlane(ground, aim); }
 
-// Panel strojenia
+// Panel ustawien: obraz i ruch
+const showGfx = () => { $('gfx').innerHTML = Object.entries(GFX).map(([k, [, n, d, l]]) => `<div class="opt" role="group" aria-label="${n}"><div><b>${n}</b><small>${d}</small></div><div class="seg">${l.map(([t], i) => `<button data-k="${k}" data-i="${i}" aria-pressed="${gfx[k] === i}">${t}</button>`).join('')}</div></div>`).join(''); };
+$('gfx').onclick = e => { const b = e.target.closest('button'); if (!b) return; const { k, i } = b.dataset; gfx[k] = +i; try { localStorage.setItem(GKEY, JSON.stringify(gfx)); } catch { /* bez zapisu */ } applyGfx(); showGfx(); $('gfx').querySelector(`[data-k="${k}"][data-i="${i}"]`).focus(); };
+$('greset').onclick = () => { for (const k in GFX) gfx[k] = GFX[k][0]; try { localStorage.removeItem(GKEY); } catch { /* bez zapisu */ } applyGfx(); showGfx(); }; showGfx();
+const VKEY = 'pekniety-dzwon-dzwiek', vol = v => { snd.volume(v); $('vol').value = v; $('ovol').textContent = v + '%'; };
+{ let v = null; try { v = JSON.parse(localStorage.getItem(VKEY)); } catch { /* brak zapisu */ } vol(Number.isFinite(v) ? clamp(v, 0, 100) : 60); }
+$('vol').oninput = e => { snd.start(); vol(+e.target.value); try { localStorage.setItem(VKEY, String(snd.vol)); } catch { /* bez zapisu */ } }; $('vol').onchange = () => { snd.loot(2); };
+for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => { for (const q of document.querySelectorAll('[data-tab]')) { q.setAttribute('aria-pressed', q === b); $(q.dataset.tab).hidden = q !== b; } };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(P)); } catch { /* bez zapisu */ } };
 $('rows').innerHTML = Object.entries(TUNE).map(([k, [, a, b, s, l]]) => `<label for="t-${k}">${l}<output id="o-${k}"></output><input id="t-${k}" type="range" min="${a}" max="${b}" step="${s}"></label>`).join('');
 const show = () => { for (const k in TUNE) { $('t-' + k).value = P[k]; $('o-' + k).textContent = String(P[k]).replace('.', ','); } };
 for (const k in TUNE) $('t-' + k).addEventListener('input', e => { P[k] = +e.target.value; show(); save(); });
 $('reset').onclick = () => { for (const k in TUNE) P[k] = TUNE[k][0]; show(); save(); };
 $('copy').onclick = async () => { try { await navigator.clipboard.writeText(JSON.stringify(P, null, 2)); $('copy').textContent = 'Skopiowano'; } catch { $('copy').textContent = 'Nie udało się'; } setTimeout(() => $('copy').textContent = 'Kopiuj wartości', 1400); };
-$('open').onclick = () => { $('tune').hidden = !$('tune').hidden; }; show();
+show();
 
 const wish = { x: 0, z: 0 }, focus = new THREE.Vector3(0, 0, 0), R2 = Math.SQRT1_2, IDLE = () => ({ wave: 0, state: 'idle', queue: [], boons: [], kills: 0, time: 0, t: 0 });
 Object.assign(G, { stash, hero, fx, snd, scene, world, camera, P, aim, bells, wish, ui, paused: false, shake: v => { shake = Math.max(shake, v); }, goal: g => { goal = g; }, press: s => { snd.start(); if (s === 'dash') dashWant = .14; else cast(s); } });
@@ -165,10 +186,10 @@ function update(dt) {
   fx.update(dt); world.lava.material.uniforms.t.value = fx.t; world.lava.position.set(focus.x, -8, focus.z);
   const ax = clamp(aim.x - hero.x, -14, 14), az = clamp(aim.z - hero.z, -14, 14);
   focus.x = damp(focus.x, hero.x + hero.vx * P.lead + ax * P.peek, P.camLag, dt); focus.z = damp(focus.z, hero.z + hero.vz * P.lead + az * P.peek, P.camLag, dt);
-  zoomNow = damp(zoomNow, zoom, 9, dt); shake = damp(shake, 0, 9, dt);
+  zoomNow = damp(zoomNow, P.zoom, 9, dt); shake = damp(shake, 0, 9, dt);
   camera.position.set(focus.x + zoomNow * .42, zoomNow * .8 + .8, focus.z + zoomNow * .42); camera.lookAt(focus.x, .8, focus.z);
   camera.position.x += Math.sin(fx.t * 71) * shake * .5; camera.position.y += Math.sin(fx.t * 93) * shake * .5; camera.updateMatrixWorld();
-  if (shownRes !== P.res) resize(); scene.fog.near = zoomNow + 3; scene.fog.far = zoomNow * 1.4 + 22; hurtFx = damp(hurtFx, 0, 4, dt); grade.uniforms.h.value = hurtFx + (G.vit.life < G.vit.maxLife * .3 ? .35 + Math.sin(fx.t * 5) * .12 : 0);
+  scene.fog.near = zoomNow + 3; scene.fog.far = zoomNow * 1.4 + 22; hurtFx = damp(hurtFx, 0, 4, dt); grade.uniforms.h.value = hurtFx + (G.vit.life < G.vit.maxLife * .3 ? .35 + Math.sin(fx.t * 5) * .12 : 0);
 }
 for (let i = 0; i < 150; i++) hero.animate(1 / 60, P, () => {}); // uloz tkaniny przed pierwsza klatka
 let last = performance.now();
@@ -177,5 +198,5 @@ function frame(now) {
   const dt = Math.min(real, .05); if (!G.paused) update(dt); updateLoot(G.paused ? 0 : dt); stash.a = damp(stash.a, ui.open === 'chest' ? 1.7 : 0, 9, dt); stash.lid.rotation.x = -stash.a; ui.hud(G.paused ? 0 : dt); ui.look(dt); composer.render();
 }
 requestAnimationFrame(frame);
-window.gra = { get hero() { return hero; }, composer, renderer, mouse, camera, world, P, G, S, keys, bells, update, spawn, hurt, cast, cds, dash, ui, drops, take, dropItem, recalc, fx, load };
+window.gra = { get hero() { return hero; }, composer, renderer, mouse, camera, world, P, G, S, keys, bells, update, spawn, hurt, cast, cds, dash, ui, drops, take, dropItem, recalc, fx, load, gfx, applyGfx };
 ui.show('menu');

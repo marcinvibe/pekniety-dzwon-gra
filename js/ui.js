@@ -3,17 +3,17 @@ import { SKILLS, CLS, BOONS, fits, text } from './data.js';
 import { SLOTS, RAR, SETS, makeItem, setCount } from './items.js';
 import { KEYS } from './graph.js';
 import { G, S, mod, points, recalc, need, power, save, cls, allSlots, dropSlot, putSlot, encode, decode } from './state.js';
-import { cds, dash, maxDash, dashCd, bar } from './skills.js';
+import { cds, dash, maxDash, dashCd, bar, keyCost } from './skills.js';
 import { icon } from './models.js';
 import { portrait } from './outfit.js';
 import { openEditor } from './editor.js';
 import { BAG, STASH } from './loot.js';
 import { clamp, pick, rnd } from './util.js';
 const $ = id => document.getElementById(id), svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="currentColor" fill-rule="evenodd"/></svg>`;
-const ctx = $('over').getContext('2d'), nums = [], v = new THREE.Vector3(), PANELS = ['tree', 'inv', 'chest', 'boon', 'end', 'menu', 'pause'];
+const ctx = $('over').getContext('2d'), nums = [], v = new THREE.Vector3(), PANELS = ['tree', 'inv', 'chest', 'boon', 'end', 'menu', 'pause', 'opts'];
 // Losowanie za pyl: [napis, koszt, miejsce, najnizsza rzadkosc]
 const LUCK = [['Cokolwiek', 25, null, 1], ['Broń', 40, 'wand', 1], ['Druga ręka', 40, 'off', 1], ['Głowa', 40, 'helm', 1], ['Tułów', 40, 'robe', 1], ['Dłonie', 40, 'gloves', 1], ['Pas', 40, 'belt', 1], ['Stopy', 40, 'boots', 1], ['Amulet', 40, 'amulet', 1], ['Pierścień', 40, 'ring', 1], ['Co najmniej rzadki', 150, null, 2]];
-let turn = .35, near = 0, dragX = null, scrapping = false, sure = 0, won = null, open = null, sayT = 0, sel = null, manaT = -9, sig = '', ask = -1;
+let turn = .35, near = 0, dragX = null, scrapping = false, sure = 0, won = null, open = null, sayT = 0, sel = null, manaT = -9, sig = '', ask = -1, from = null;
 const proj = (x, y, z) => { v.set(x, y, z).project(G.camera); return [(v.x * .5 + .5) * innerWidth, (.5 - v.y * .5) * innerHeight]; };
 const mods = m => Object.entries(m).map(([k, n]) => `<li>${text(k, n)}</li>`).join(''), war = () => S.cls === 'war';
 const DASH = 'M2 6h9M1 12h8M3 18h8M12 4l9 8-9 8 3-8z', FLASK = 'M9 2h6v2l-1 1v4l5 9a3 3 0 0 1-3 4H8a3 3 0 0 1-3-4l5-9V5L9 4z';
@@ -22,9 +22,10 @@ export const ui = {
   number(x, y, z, n, crit, color, dot) { if (nums.length > 90) nums.shift(); nums.push({ x: x + rnd(-.4, .4), y, z, n, crit, color, dot, t: 0 }); },
   say(t, big) { $('say').textContent = t; $('say').className = big ? 'big on' : 'on'; sayT = big ? 2.4 : 1.6; },
   noMana() { if (G.time - manaT > 4 && sayT <= 0) { manaT = G.time; this.say(cls().noRes); } },
-  get open() { return open; },
+  get open() { return open; }, get main() { return open === 'menu' || open === 'opts' && from === 'menu'; },
   toggle(p) { if (['boon', 'end', 'menu'].includes(open)) return; this.show(open === p ? null : p); },
-  show(p) { open = p; for (const k of PANELS) $(k).hidden = k !== p; document.body.classList.toggle('inmenu', p === 'menu'); G.paused = !!p && p !== 'menu'; $('tip').hidden = true; if (p === 'tree') openEditor(); sure = 0; won = null; if (p === 'inv') this.inv(); if (p === 'chest') this.chest(); if (p === 'menu') this.menu(); if (p === 'pause') { $('code').value = ''; $('pmsg').textContent = 'Gra zapisuje się sama po każdej zmianie i na początku każdej fali.'; } },
+  back() { this.show(from); }, // z ustawien wracamy tam, skad przyszlismy
+  show(p) { if (p === 'opts') from = open; open = p; for (const k of PANELS) $(k).hidden = k !== p; document.body.classList.toggle('inmenu', this.main); G.paused = !!p && p !== 'menu'; $('tip').hidden = true; if (p === 'tree') openEditor(); sure = 0; won = null; if (p === 'inv') this.inv(); if (p === 'chest') this.chest(); if (p === 'menu') this.menu(); if (p === 'pause') { $('code').value = ''; $('pmsg').textContent = 'Gra zapisuje się sama po każdej zmianie i na początku każdej fali.'; } },
   menu() {
     $('slots').innerHTML = allSlots().map((c, i) => c ? `<div class="slot"><div><h3>${CLS[c.cls].who}, ${CLS[c.cls].n.toLowerCase()}</h3><p>Poziom ${c.lvl}. ${c.run ? `Run trwa: fala ${c.run.wave}` : `Najlepsza fala: ${c.best}`}</p></div><button id="go-${i}" class="hot">${c.run ? 'Wróć do walki' : 'Graj'}</button><button id="rm-${i}">${ask === i ? 'Na pewno usunąć?' : 'Usuń'}</button></div>` : `<div class="slot empty"><p>Wolne miejsce ${i + 1}</p>${Object.keys(CLS).map(k => `<button id="new-${i}-${k}"><b>${CLS[k].n}</b><small>${CLS[k].d}</small></button>`).join('')}</div>`).join('');
     allSlots().forEach((c, i) => { if (c) { $('go-' + i).onclick = () => { ask = -1; G.start(i); }; $('rm-' + i).onclick = () => { if (ask === i) { dropSlot(i); ask = -1; } else ask = i; this.menu(); }; } else for (const k in CLS) $(`new-${i}-${k}`).onclick = () => G.start(i, k); });
@@ -68,10 +69,10 @@ export const ui = {
   end(r) { $('ehead').textContent = `${cls().who} pada`; $('etext').innerHTML = `<dl><dt>Fala</dt><dd>${r.wave}</dd><dt>Najlepsza fala</dt><dd>${S.best}</dd><dt>Pokonane potwory</dt><dd>${r.kills}</dd><dt>Czas</dt><dd>${Math.floor(r.time / 60)}:${String(Math.floor(r.time % 60)).padStart(2, '0')}</dd></dl><p>Dary przepadają. Poziom, węzły i przedmioty zostają.</p>`; this.show('end'); $('again').focus(); },
   look(dt) { if (open === 'inv') portrait($('look'), G.hero, G.scene, dt, turn, near); },
   hud(dt) {
-    if (sayT > 0) { sayT -= dt; if (sayT <= 0) $('say').className = ''; } const W = innerWidth, H = innerHeight, c = $('over'); if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } ctx.clearRect(0, 0, W, H); if (open === 'menu') return;
+    if (sayT > 0) { sayT -= dt; if (sayT <= 0) $('say').className = ''; } const W = innerWidth, H = innerHeight, c = $('over'); if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } ctx.clearRect(0, 0, W, H); if (this.main) return;
     const h = G.vit, r = G.run, B = bar(), s = B.map(b => b.code + b.heads.map(i => S.graph.nodes.find(n => n.id === i)?.type)).join();
     if (s !== sig) { sig = s; $('skills').innerHTML = B.map((b, i) => { const sk = SKILLS[S.graph.nodes.find(n => n.id === b.heads[0]).type.split(':')[1]]; return `<button id="s-${i}" title="${sk.n}">${svg(sk.icon)}<i></i><b>${b.code === 'ppm' ? 'PPM' : KEYS[b.code]}</b><u></u></button>`; }).join('') + `<button id="s-dash" title="Zryw">${svg('M2 5h8v2H2zM1 11h7v2H1zM2 17h8v2H2zM11 3l11 9-11 9 3-9z')}<i></i><b>Spacja</b><u></u></button><button id="s-flask" title="Mikstura">${svg(FLASK)}<i></i><b>1</b><u></u></button>`; B.forEach((b, i) => $('s-' + i).onpointerdown = e => { e.preventDefault(); G.press(b.code); }); $('s-dash').onpointerdown = e => { e.preventDefault(); G.press('dash'); }; $('s-flask').onpointerdown = () => G.flask(); }
-    B.forEach((b, i) => { const e = $('s-' + i), id = b.heads[0], st = b.st(id); e.className = h.mana < st.cost_ ? 'dry' : ''; e.children[1].style.height = clamp((cds[id] || 0) / Math.max(.1, st.cd_)) * (st.cd_ > .1 ? 100 : 0) + '%'; e.lastElementChild.textContent = b.heads.length > 1 ? '+' + (b.heads.length - 1) : ''; });
+    B.forEach((b, i) => { const e = $('s-' + i), id = b.heads[0], st = b.st(id); e.className = h.mana < keyCost(b.code).ready ? 'dry' : ''; e.children[1].style.height = clamp((cds[id] || 0) / Math.max(.1, st.cd_)) * (st.cd_ > .1 ? 100 : 0) + '%'; e.lastElementChild.textContent = b.heads.length > 1 ? '+' + (b.heads.length - 1) : ''; });
     $('s-dash').children[1].style.height = (dash.n ? 0 : 1 - dash.t / dashCd()) * 100 + '%'; $('s-dash').lastElementChild.textContent = maxDash() > 1 ? dash.n : ''; $('s-flask').lastElementChild.textContent = h.flask; $('s-flask').children[1].style.height = (h.flask ? 0 : 100 - h.charge * 100) + '%';
     $('life').style.width = h.life / h.maxLife * 100 + '%'; $('shield').style.width = clamp(h.shield / h.maxLife) * 100 + '%'; $('ltxt').textContent = `${Math.ceil(h.life)} / ${Math.round(h.maxLife)}`; $('mana').style.width = h.mana / h.maxMana * 100 + '%'; $('mana').style.background = war() ? '#b5651f' : ''; $('mtxt').textContent = `${Math.floor(h.mana)} / ${Math.round(h.maxMana)}`; $('xp').style.width = S.xp / need() * 100 + '%'; $('lvl').textContent = S.lvl;
     const p = points(); $('btree').textContent = p > 0 ? `Umiejętności (K), punkty: ${p}` : 'Umiejętności (K)'; $('btree').classList.toggle('hot', p > 0); $('wave').textContent = r.wave ? `Fala ${r.wave}` : ''; $('left').textContent = r.state === 'fight' ? `Zostało: ${G.enemies.length + r.queue.length}` : ''; $('next').hidden = r.state !== 'clear' || !!open;
@@ -89,6 +90,7 @@ $('look').addEventListener('wheel', e => { near = clamp(near - Math.sign(e.delta
 addEventListener('pointerdown', e => { if (e.target.closest?.('button') && !e.target.closest('.cell')) G.snd.tick(); });
 $('btree').onclick = () => ui.toggle('tree'); $('binv').onclick = () => ui.toggle('inv'); $('bpause').onclick = () => ui.toggle('pause'); $('next').onclick = () => G.next(); $('again').onclick = () => G.restart(); $('tomenu').onclick = $('quit').onclick = () => G.toMenu();
 for (const b of document.querySelectorAll('.close')) b.onclick = () => ui.show(null);
+$('opts').querySelector('.close').onclick = () => ui.back(); $('o-menu').onclick = $('o-pause').onclick = () => ui.show('opts');
 $('melt').onclick = () => { G.snd.crush(); S.bag = S.bag.filter(it => it.rar > 1 || (S.dust += ui.worth(it), false)); save(); ui.inv(); };
 $('gamble').onclick = () => { if (ui.luck(null, 25, 1)) { ui.redo(); $('b-' + (S.bag.length - 1))?.focus(); } };
 for (const b of document.querySelectorAll('.scrapb')) b.onclick = () => { scrapping = !scrapping; ui.modes(); };

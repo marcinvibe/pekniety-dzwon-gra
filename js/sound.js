@@ -50,7 +50,7 @@ export const MAKE = {
 const VOL = { tick: .4, step: .36, fire: .6, boom: .8, ice: .5, frost: .42, zap: .75, swing: .5, clang: .9, dash: .5, hurt: .85, crush: .45, drop: .4, chime: .32, bell: .62, drink: .5, swell: .4 }, GAP = { boom: .06, zap: .055, ice: .06, clang: .045, crush: .05, fire: .05 }, WET = { step: .12, bell: .6, boom: .45, chime: .6, swell: .5, drink: .12 };
 
 export class Sound {
-  constructor() { this.on = true; this.raw = {}; this.b = {}; this.last = {}; this.v = 0; this.todo = Object.keys(MAKE).flatMap(k => Array.from({ length: MAKE[k][0] }, () => k)); setTimeout(() => this.bake(), 200); }
+  constructor() { this.on = true; this.vol = 60; this.raw = {}; this.b = {}; this.last = {}; this.v = 0; this.todo = Object.keys(MAKE).flatMap(k => Array.from({ length: MAKE[k][0] }, () => k)); setTimeout(() => this.bake(), 200); }
   bake() { // po kawalku, zeby nie przyciac gry
     const t = performance.now(); while (this.todo.length && performance.now() - t < 6) { const k = this.todo.shift(); (this.raw[k] = this.raw[k] || []).push(MAKE[k][1]()); if (this.c) this.load(k); } if (this.todo.length) setTimeout(() => this.bake(), 12);
   }
@@ -61,10 +61,12 @@ export class Sound {
       const c = this.c = ctx || new AudioContext(), z = c.createDynamicsCompressor(), h = c.createConvolver(), f = c.createBiquadFilter(), n = Math.floor(1.9 * c.sampleRate), ir = c.createBuffer(2, n, c.sampleRate);
       for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0; for (let i = 0; i < n; i++) { const t = i / c.sampleRate; lp += (N() - lp) * (.55 * Math.exp(-t * 2) + .08); d[i] = t < .018 ? 0 : lp * Math.exp(-t * 3.4); } for (const [t, a] of [[.021, .9], [.034, .7], [.053, .55], [.079, .4]]) d[Math.floor((t + ch * .004) * c.sampleRate)] += a; }
       h.buffer = ir; f.type = 'lowpass'; f.frequency.value = 4200; z.threshold.value = -16; z.ratio.value = 5; z.attack.value = .004; z.release.value = .18;
-      this.out = c.createGain(); this.out.gain.value = this.on ? .8 : 0; this.wet = c.createGain(); this.wet.gain.value = .8; this.wet.connect(h).connect(f).connect(z); this.mix = c.createGain(); this.mix.connect(z); z.connect(this.out).connect(c.destination); for (const k in this.raw) this.load(k);
+      this.out = c.createGain(); this.out.gain.value = this.gain; this.wet = c.createGain(); this.wet.gain.value = .8; this.wet.connect(h).connect(f).connect(z); this.mix = c.createGain(); this.mix.connect(z); z.connect(this.out).connect(c.destination); for (const k in this.raw) this.load(k);
     } catch { this.c = null; }
   }
-  toggle() { this.on = !this.on; if (this.c) this.out.gain.value = this.on ? .8 : 0; return this.on; }
+  get gain() { return this.on ? 1.2 * (this.vol / 100) ** 2 : 0; } // kwadrat, bo tak slyszy ucho
+  volume(v) { this.vol = v; this.on = true; if (this.c) this.out.gain.value = this.gain; }
+  toggle() { this.on = !this.on; if (this.c) this.out.gain.value = this.gain; return this.on; }
   play(k, vol = 1, rate = 1, at = 0) {
     const c = this.c, l = this.b[k]; if (!c || !l?.length) return; const t = c.currentTime + at; if (!at && (t - (this.last[k] ?? -1) < (GAP[k] || .03) || this.v > 26)) return; if (!at) this.last[k] = t;
     const s = c.createBufferSource(), g = c.createGain(), w = c.createGain(), p = c.createStereoPanner(); let i = Math.floor(R(l.length)); if (l.length > 1 && i === this['i' + k]) i = (i + 1) % l.length; this['i' + k] = i;

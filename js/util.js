@@ -42,27 +42,30 @@ function noiseField(size, base, oct, seed) {
 }
 
 // --- Styl PS1: wierzcholki skacza po siatce pikseli, tekstury sa male i bez wygladzania
-export const GRID = { value: new THREE.Vector2(240, 135) };
-THREE.ShaderChunk.project_vertex += '\n gl_Position.xy=floor(gl_Position.xy/gl_Position.w*vec2(PSXG)+.5)/vec2(PSXG)*gl_Position.w;\n'.replaceAll('PSXG', '240.,135.');
-export function stoneTex({ size = 128, seed = 1, rows = 5, dark, light }) {
-  const big = noiseField(size, 4, 3, seed), fine = noiseField(size, 32, 2, seed + 9), r = rng(seed + 3), rowH = size / rows, data = new Uint8Array(size * size * 4);
+export const GRID = { value: new THREE.Vector2(400, 225) }; // gestosc siatki, wspolna dla wszystkich materialow
+THREE.Material.prototype.onBeforeCompile = s => { s.uniforms.psxG = GRID; }; THREE.ShaderChunk.common += '\nuniform vec2 psxG;\n';
+const TEX = []; // Tekstury ostre jak na konsoli albo wygladzone
+export function smoothTex(on) { for (const t of TEX) { t.magFilter = on ? THREE.LinearFilter : THREE.NearestFilter; t.minFilter = on ? THREE.LinearMipmapLinearFilter : THREE.NearestMipmapLinearFilter; t.needsUpdate = true; } }
+THREE.ShaderChunk.project_vertex += '\n gl_Position.xy=floor(gl_Position.xy/gl_Position.w*psxG+.5)/psxG*gl_Position.w;\n';
+export function stoneTex({ size = 256, seed = 1, rows = 5, dark, light }) {
+  const big = noiseField(size, 4, 3, seed), fine = noiseField(size, 32, 2, seed + 9), r = rng(seed + 3), rowH = size / rows, u = size / 128, data = new Uint8Array(size * size * 4);
   for (let j = 0; j < rows; j++) {
     const cuts = []; let x = r() * rowH * .8; while (x < size - rowH * .5) { cuts.push(x); x += rowH * (.8 + r() * 1.1); }
     const tones = cuts.map(() => r());
     for (let y = Math.ceil(j * rowH); y < (j + 1) * rowH; y++) for (let px = 0; px < size; px++) {
-      const i = y * size + px, X = px + (big[i] - .5) * 3, Y = y - j * rowH; let k = cuts.length - 1; for (let c = 0; c < cuts.length; c++) if (X >= cuts[c]) k = c; if (X < cuts[0]) k = cuts.length - 1;
+      const i = y * size + px, X = px + (big[i] - .5) * 3 * u, Y = y - j * rowH; let k = cuts.length - 1; for (let c = 0; c < cuts.length; c++) if (X >= cuts[c]) k = c; if (X < cuts[0]) k = cuts.length - 1;
       const l = cuts[k], rr = k + 1 < cuts.length ? cuts[k + 1] : cuts[0] + size, xx = X < cuts[0] ? X + size : X, a = Math.min(xx - l, Y), b = Math.min(rr - xx, rowH - Y);
-      const shade = a < 1.1 || b < 1.1 ? .38 : a < 2.3 ? 1.22 : b < 2.3 ? .78 : 1, t = clamp(big[i] * .7 + (fine[i] - .5) * .9 + tones[k] * .4 - .1);
+      const shade = a < 1.1 * u || b < 1.1 * u ? .38 : a < 2.3 * u ? 1.22 : b < 2.3 * u ? .78 : 1, t = clamp(big[i] * .7 + (fine[i] - .5) * .9 + tones[k] * .4 - .1);
       for (let c = 0; c < 3; c++) data[i * 4 + c] = Math.round(clamp(lerp(dark[c], light[c], t) * shade, 0, 255) / 12) * 12; data[i * 4 + 3] = 255;
     }
   }
-  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t;
+  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; TEX.push(t); return t;
 }
 const plain = ({ roughness, metalness, ...o }) => o;
 export const lam = o => new THREE.MeshLambertMaterial({ flatShading: true, ...plain(o) });
 // Teksturowanie afiniczne: bez korekcji perspektywy, jak na starej konsoli
 export function affine(m) {
-  m.onBeforeCompile = s => {
+  m.onBeforeCompile = s => { s.uniforms.psxG = GRID;
     s.vertexShader = 'varying float vAff;\n' + s.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vAff=gl_Position.w; vMapUv*=vAff;');
     s.fragmentShader = 'varying float vAff;\n' + s.fragmentShader.replace('#include <map_fragment>', 'diffuseColor*=texture2D(map,vMapUv/vAff);');
   }; m.customProgramCacheKey = () => 'affine'; return m;
@@ -70,7 +73,7 @@ export function affine(m) {
 // Material postaci; poswiata krawedzi sluzy tylko do wyroznienia elit
 export function rimMat(opts, rim = 0, power = 2.2, strength = .12) {
   const m = lam(opts); m.userData.rim = { value: new THREE.Color(rim).multiplyScalar(strength) }; m.userData.pow = { value: power };
-  m.onBeforeCompile = s => { s.uniforms.rimC = m.userData.rim; s.uniforms.rimP = m.userData.pow; s.fragmentShader = 'uniform vec3 rimC;uniform float rimP;\n' + s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += rimC*pow(1.-clamp(dot(normalize(normal),normalize(vViewPosition)),0.,1.),rimP);'); };
+  m.onBeforeCompile = s => { s.uniforms.psxG = GRID; s.uniforms.rimC = m.userData.rim; s.uniforms.rimP = m.userData.pow; s.fragmentShader = 'uniform vec3 rimC;uniform float rimP;\n' + s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += rimC*pow(1.-clamp(dot(normalize(normal),normalize(vViewPosition)),0.,1.),rimP);'); };
   return m;
 }
 export const glow = (hex, k = 1, o = {}) => new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(Math.min(k, 1.35)), ...o });
