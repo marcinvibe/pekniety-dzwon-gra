@@ -1,0 +1,177 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { clamp, damp, rnd, TAU } from './util.js';
+import { initWorldMaterials } from './world.js';
+import { buildArena } from './arena.js';
+import { Hero } from './hero.js';
+import { Fx, Sound } from './fx.js';
+import { BOONS } from './data.js';
+import { KEYS } from './graph.js';
+import { G, S, save as saveHero, recalc, mod, need, cls, openSlot, closeSlot } from './state.js';
+import { TYPES, spawn, updateMonsters, clearMonsters, hurt } from './monsters.js';
+import { cast, doDash, updateSkills, clearSkills, event, cds, dash, load } from './skills.js';
+import { rollDrops, sweep, updateLoot, clearLoot, take, takeNear, drops, dropItem } from './loot.js';
+import { itemModel } from './models.js';
+import { editorKey } from './editor.js';
+import { ui } from './ui.js';
+
+const $ = id => document.getElementById(id);
+// Parametry ruchu: domyslne wartosci, zakres suwaka, opis
+const TUNE = {
+  speed: [6.4, 3, 11, .1, 'Prędkość biegu'], accel: [42, 8, 120, 1, 'Rozpędzanie'], decel: [50, 8, 140, 1, 'Hamowanie'], turn: [15, 4, 35, .5, 'Szybkość obrotu'],
+  castMove: [.72, 0, 1, .02, 'Bieg podczas rzutu'], castRate: [.42, .18, .9, .02, 'Odstęp między rzutami'], ball: [17, 8, 32, .5, 'Prędkość kuli'],
+  dash: [5.2, 2, 10, .1, 'Długość zrywu'], camLag: [7, 2, 25, .5, 'Sztywność kamery'], lead: [.17, 0, .5, .01, 'Wyprzedzanie kamery'], peek: [.09, 0, .25, .01, 'Kamera za kursorem'],
+  res: [270, 160, 540, 10, 'Rozdzielczość obrazu (linie)'],
+};
+const KEY = 'pekniety-dzwon-ruch', P = {};
+for (const k in TUNE) P[k] = TUNE[k][0];
+try { const s = JSON.parse(localStorage.getItem(KEY)); for (const k in TUNE) if (Number.isFinite(s?.[k])) P[k] = clamp(s[k], TUNE[k][1], TUNE[k][2]); } catch { /* brak zapisu */ }
+
+const renderer = new THREE.WebGLRenderer({ canvas: $('view'), powerPreference: 'high-performance', antialias: false });
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x120f12); scene.fog = new THREE.Fog(0x120f12, 16, 44);
+const camera = new THREE.PerspectiveCamera(36, 1, 1, 140);
+scene.add(new THREE.HemisphereLight(0xb8ccd0, 0x8a4a2a, 1.7));
+const sun = new THREE.DirectionalLight(0xffe8d0, 2.6); sun.position.set(9, 16, 5); scene.add(sun);
+const torchLights = Array.from({ length: 5 }, () => { const l = new THREE.PointLight(0xff8a40, 0, 13, 1.5); scene.add(l); return l; });
+initWorldMaterials();
+const { world, bells } = buildArena(scene), fx = new Fx(scene), snd = new Sound(); let hero = new Hero(scene); hero.z = 2;
+// Obraz liczymy w niskiej rozdzielczosci, z 15-bitowym kolorem i ditheringiem 4x4
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }));
+const grade = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, h: { value: 0 } }, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}',
+  fragmentShader: `varying vec2 u;uniform sampler2D tDiffuse;uniform float h;float b2(vec2 a){a=floor(a);return fract(a.x/2.+a.y*a.y*.75);}
+  void main(){vec2 d=u-.5;float r=dot(d,d);vec3 c=texture2D(tDiffuse,u).rgb;c=mix(c*(1.-r*.6),vec3(.65,.04,.02),clamp(h*r*2.2,0.,.8));
+  float m=b2(gl_FragCoord.xy*.5)*.25+b2(gl_FragCoord.xy);gl_FragColor=vec4(floor(c*24.+m*.9)/24.,1.);}` });
+composer.addPass(new RenderPass(scene, camera)); composer.addPass(new OutputPass()); composer.addPass(grade);
+let shownRes = 0;
+function resize() {
+  const w = innerWidth || 1, h = innerHeight || 1, H = shownRes = Math.round(P.res), W = Math.max(2, Math.round(H * w / h)); renderer.setPixelRatio(1); renderer.setSize(W, H, false); composer.setPixelRatio(1); composer.setSize(W, H);
+  camera.aspect = w / h; camera.fov = w < h ? 52 : 36; camera.updateProjectionMatrix(); fx.mat.uniforms.px.value = H / (2 * Math.tan(camera.fov * Math.PI / 360));
+}
+addEventListener('resize', resize); resize();
+
+// Sterowanie
+const keys = new Set(), mouse = new THREE.Vector2(0, .2), ray = new THREE.Raycaster(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), aim = new THREE.Vector3();
+let moveHeld = false, fireHeld = false, goal = null, zoom = 16, zoomNow = 16, shake = 0, dashWant = 0;
+const point = e => mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2);
+$('view').addEventListener('pointerdown', e => { snd.start(); if (ui.open) return; point(e); try { $('view').setPointerCapture(e.pointerId); } catch { /* nieaktywny wskaznik */ } if (e.button === 2) fireHeld = true; else if (e.button === 0) { moveHeld = true; updateAim(); fx.ring(aim.x, aim.z, .55, .4, 0x7fe0cc, 1); } });
+addEventListener('pointermove', point);
+addEventListener('pointerup', e => { if (e.button === 2) fireHeld = false; if (e.button === 0) moveHeld = false; });
+const release = () => { keys.clear(); moveHeld = fireHeld = false; goal = null; };
+addEventListener('pointercancel', release); addEventListener('blur', release);
+addEventListener('contextmenu', e => { if (!e.target.matches?.('textarea,input')) e.preventDefault(); });
+$('view').addEventListener('wheel', e => { zoom = clamp(zoom + Math.sign(e.deltaY) * 1.5, 9, 26); e.preventDefault(); }, { passive: false });
+addEventListener('keydown', e => {
+  const c = e.code; if (e.target.matches?.('textarea')) return; if (ui.open === 'tree' && editorKey(e)) return;
+  if (e.target.matches?.('input') && !/^Key[WASD]$/.test(c) || e.ctrlKey || e.metaKey || ui.open === 'menu') return; snd.start();
+  if (c === 'Escape' && !e.repeat) { if (ui.open === 'boon' || ui.open === 'end') return; ui.show(ui.open ? null : 'pause'); return; }
+  if (ui.open) { const d = /^Digit([123])$/.exec(c); if (ui.open === 'boon' && d && !e.repeat) ui.pickBoon(d[1] - 1); if (c === 'KeyK' && !e.repeat) ui.toggle('tree'); if (c === 'KeyI' && !e.repeat) ui.toggle('inv'); return; }
+  if (/^Arrow|Space/.test(c)) e.preventDefault(); if (e.repeat) return; keys.add(c);
+  if (c === 'Space') dashWant = .14; if (c === 'Digit1') G.flask(); if (c === 'KeyF') takeNear(); if (c === 'KeyG') G.next(); if (c === 'KeyK') ui.toggle('tree'); if (c === 'KeyI') ui.toggle('inv');
+  if (c === 'KeyT') $('tune').hidden = !$('tune').hidden; if (c === 'KeyM') ui.say(snd.toggle() ? 'Dźwięk włączony' : 'Dźwięk wyłączony');
+});
+addEventListener('keyup', e => keys.delete(e.code));
+function updateAim() { ray.setFromCamera(mouse, camera); ray.ray.intersectPlane(ground, aim); }
+
+// Panel strojenia
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(P)); } catch { /* bez zapisu */ } };
+$('rows').innerHTML = Object.entries(TUNE).map(([k, [, a, b, s, l]]) => `<label for="t-${k}">${l}<output id="o-${k}"></output><input id="t-${k}" type="range" min="${a}" max="${b}" step="${s}"></label>`).join('');
+const show = () => { for (const k in TUNE) { $('t-' + k).value = P[k]; $('o-' + k).textContent = String(P[k]).replace('.', ','); } };
+for (const k in TUNE) $('t-' + k).addEventListener('input', e => { P[k] = +e.target.value; show(); save(); });
+$('reset').onclick = () => { for (const k in TUNE) P[k] = TUNE[k][0]; show(); save(); };
+$('copy').onclick = async () => { try { await navigator.clipboard.writeText(JSON.stringify(P, null, 2)); $('copy').textContent = 'Skopiowano'; } catch { $('copy').textContent = 'Nie udało się'; } setTimeout(() => $('copy').textContent = 'Kopiuj wartości', 1400); };
+$('open').onclick = () => { $('tune').hidden = !$('tune').hidden; }; show();
+
+const wish = { x: 0, z: 0 }, focus = new THREE.Vector3(0, 0, 0), R2 = Math.SQRT1_2, IDLE = () => ({ wave: 0, state: 'idle', queue: [], boons: [], kills: 0, time: 0, t: 0 });
+Object.assign(G, { hero, fx, snd, scene, world, camera, P, aim, bells, wish, ui, paused: false, shake: v => { shake = Math.max(shake, v); }, goal: g => { goal = g; }, press: s => { snd.start(); if (s === 'dash') dashWant = .14; else cast(s); } });
+G.run = IDLE(); recalc();
+// Bron i druga reka z ekwipunku sa widoczne na postaci
+G.gear = () => { const w = S.cls === 'war', it = S.eq.wand || { kind: w ? 'sword' : 'wand', tier: 0, rar: 0 }, m = itemModel(it, w), o = S.eq.off && itemModel(S.eq.off, w); m.userData.kind = it.kind; if (o) o.userData.kind = S.eq.off.kind; G.hero.equip(m, o); };
+const store = () => { const r = G.run; S.run = r.wave ? { wave: r.wave, seed: 0, kills: r.kills, time: r.time, flask: G.vit.flask, boons: r.boons.map(b => b[0]) } : null; saveHero(); };
+function wipe() { clearMonsters(); clearSkills(); clearLoot(); fx.clear(); G.jobs.length = 0; release(); dashWant = 0; }
+function newHero() { hero.dispose(); hero = G.hero = new Hero(scene, S.cls === 'war'); hero.z = 2; G.gear(); }
+G.start = (i, c) => { // nowa postac albo zapis z wybranego miejsca
+  snd.start(); wipe(); openSlot(i, c); const s = S.run; G.run = IDLE(); if (s) Object.assign(G.run, { wave: s.wave - 1, kills: s.kills, time: s.time, boons: s.boons.map(n => BOONS.find(b => b[0] === n)) }); G.vit = null; recalc(); if (s) G.vit.flask = s.flask; newHero(); ui.show(null); $('hint').classList.remove('gone'); setTimeout(() => $('hint').classList.add('gone'), 16000); startWave();
+};
+G.toMenu = () => { closeSlot(); wipe(); G.run = IDLE(); G.vit.life = G.vit.maxLife; hero.x = 0; hero.z = 2; hero.vx = hero.vz = 0; ui.show('menu'); };
+function compose(w) {
+  const q = [], n = Math.round(9 + w * 2.1), pool = [['imp', 6], ['caster', w > 1 ? 2.4 : 0], ['bomb', w > 2 ? 2 : 0], ['brute', w > 3 ? 1.1 + w * .03 : 0]], sum = pool.reduce((a, b) => a + b[1], 0);
+  for (let i = 0; i < Math.min(n, 60); i++) { let r = rnd(sum), t = 'imp'; for (const [k, v] of pool) { if ((r -= v) < 0) { t = k; break; } } q.push([t, w > 2 && i % Math.max(6, 14 - Math.floor(w / 3)) === 5]); }
+  return q;
+}
+function startWave() {
+  const r = G.run; sweep(); r.wave++; r.state = 'count'; r.t = 1.6; const boss = r.wave % 5 === 0, id = r.wave % 10 === 5 ? 'hromgar' : 'zarna';
+  G.vit.life = Math.min(G.vit.maxLife, G.vit.life + G.vit.maxLife * .25); store();
+  r.queue = boss ? [[id, false]] : compose(r.wave); ui.say(boss ? TYPES[id].n : `Fala ${r.wave}`, true); if (boss) { r.t = 2.4; snd.bell(.4); }
+}
+G.next = () => { const r = G.run; if (ui.open) return; if (r.state === 'idle') startWave(); else if (r.state === 'clear') ui.boons(b => { r.boons.push(b); recalc(); startWave(); }); };
+G.restart = () => { ui.show(null); wipe(); G.run = IDLE(); recalc(); Object.assign(G.vit, { life: G.vit.maxLife, mana: S.cls === 'war' ? 0 : G.vit.maxMana, shield: 0, safe: 1, haste: 0, flask: 3, charge: 0 }); hero.x = 0; hero.z = 2; hero.vx = hero.vz = 0; hero.bInit = false; hero.cape.first = true; startWave(); };
+G.killed = e => {
+  const r = G.run, v = G.vit; r.kills++; rollDrops(e); event('kill', { x: e.x, z: e.z }); G.heal(mod('leech')); v.charge += e.T.boss ? 2 : e.elite ? .4 : .055; while (v.charge >= 1) { v.charge--; if (v.flask < 3) v.flask++; } if (v.flask >= 3) v.charge = 0;
+  S.xp += e.xp * (1 + mod('xp') / 100); let up = false;
+  while (S.xp >= need()) { S.xp -= need(); S.lvl++; up = true; } // punkt za kazdy poziom
+  if (up) { recalc(); v.life = v.maxLife; if (S.cls !== 'war') v.mana = v.maxMana; snd.level(); fx.ring(hero.x, hero.z, 4, .8, 0xffd080); ui.say(`Poziom ${S.lvl}. Masz punkt na węzły (K)`); for (let i = 0; i < 70; i++) { const a = rnd(TAU); fx.emit(hero.x + Math.cos(a), .1, hero.z + Math.sin(a), 0, rnd(2, 8), 0, 2.4, 1.6, .5, rnd(.5, 1.1), rnd(.1, .3)); } saveHero(); }
+};
+G.heal = n => { if (n && G.vit.life > 0) G.vit.life = Math.min(G.vit.maxLife, G.vit.life + n); };
+G.flask = () => { const v = G.vit; if (v.flask < 1 || v.life <= 0 || v.life >= v.maxLife || G.paused) return; v.flask--; G.heal(v.maxLife * .45); v.mana = Math.min(v.maxMana, v.mana + v.maxMana * .3); snd.ice(); fx.ring(hero.x, hero.z, 1.8, .5, 0xff5060); event('flask'); };
+let hurtFx = 0;
+G.hit = (dmg, by) => {
+  const v = G.vit; if (v.life <= 0 || v.safe > 0) return false; dmg *= 100 / (100 + mod('armor')); const a = Math.min(v.shield, dmg); v.shield -= a; dmg -= a; v.life -= dmg; v.safe = .12; hurtFx = Math.min(1.6, hurtFx + .4 + dmg / v.maxLife * 3); G.shake(.2); snd.hurt(); if (by && mod('thorns')) hurt(by, mod('thorns') + S.lvl, { color: '#c8d8a0' }); if (v.life > 0) event('hurt'); ui.number(hero.x, 2.2, hero.z, Math.max(1, Math.round(dmg)), false, '#ff5a4a');
+  if (v.life <= 0) { v.life = 0; const r = G.run; r.state = 'dead'; S.best = Math.max(S.best, r.wave); S.run = null; saveHero(); for (let i = 0; i < 4; i++) G.later(i * .12, () => fx.explode(hero.x, 1, hero.z, .7)); G.later(1.3, () => ui.end(r)); }
+};
+function runStep(dt) {
+  const r = G.run, v = G.vit; v.mana = Math.min(v.maxMana, v.mana + (S.cls === 'war' ? 0 : 7 + mod('regen')) * dt); if (S.cls === 'war' && !G.enemies.length) v.mana = Math.max(0, v.mana - 3 * dt); v.safe -= dt; v.haste -= dt; v.shield = Math.max(0, v.shield - dt * 2); if (r.state === 'count' || r.state === 'fight') r.time += dt;
+  if (r.state === 'count' && (r.t -= dt) <= 0) { r.state = 'fight'; r.t = 0; }
+  if (r.state !== 'fight') return; r.t -= dt;
+  if (r.queue.length && G.enemies.length < 36 && (r.t <= 0 || G.enemies.length < 3)) { r.t = 2.4; for (let i = 0; i < 5 + r.wave * .35 && r.queue.length; i++) { let x, z, k = 0; do { const a = rnd(TAU), d = rnd(8, 15); x = hero.x + Math.cos(a) * d; z = hero.z + Math.sin(a) * d; } while ((!world.free(x, z, 1.4)) && ++k < 60); if (k >= 60) { x = rnd(-9, 9); z = rnd(-9, 9); } const [t, el] = r.queue.shift(); spawn(t, x, z, r.wave, el); } }
+  if (!r.queue.length && !G.enemies.length) { r.state = 'clear'; S.best = Math.max(S.best, r.wave); saveHero(); ui.say(r.wave % 5 ? `Fala ${r.wave} ukończona` : 'Boss pokonany. Zbierz łupy', true); }
+}
+function input() {
+  // Osie ekranu obrocone o 45 stopni wzgledem swiata
+  const r = (keys.has('KeyD') || keys.has('ArrowRight')) - (keys.has('KeyA') || keys.has('ArrowLeft')), u = (keys.has('KeyW') || keys.has('ArrowUp')) - (keys.has('KeyS') || keys.has('ArrowDown'));
+  wish.x = wish.z = 0; if (G.vit.life <= 0 || ui.open === 'menu') return;
+  if (r || u) { goal = null; const l = Math.hypot(r, u); wish.x = (r - u) * R2 / l; wish.z = (-r - u) * R2 / l; return; }
+  if (moveHeld) goal = { x: aim.x, z: aim.z, t: 0, d: 1e9 };
+  if (!goal) return;
+  const dx = goal.x - hero.x, dz = goal.z - hero.z, d = Math.hypot(dx, dz);
+  if (goal.drop && d < 1.3) { if (drops.includes(goal.drop)) take(goal.drop); goal = null; return; }
+  if (d < .12) { goal = null; return; }
+  const k = Math.min(1, Math.sqrt(2 * P.decel * .8 * d) / P.speed); wish.x = dx / d * k; wish.z = dz / d * k; // wyhamuj dokladnie w punkcie
+}
+const Q = {}; let flowT = 0;
+function update(dt) {
+  updateAim(); hero.aim = Math.atan2(aim.x - hero.x, aim.z - hero.z); G.time += dt;
+  Object.assign(Q, P); Q.speed = P.speed * (1 + (mod('ms') + (G.vit.haste > 0 ? mod('dash.haste') : 0)) / 100);
+  input(); if (dashWant > 0) { dashWant -= dt; if (doDash()) dashWant = 0; }
+  const n = Math.ceil(dt * 120); for (let i = 0; i < n; i++) { input(); hero.physics(dt / n, wish, world, Q); }
+  if (goal && !moveHeld) { goal.t += dt; if (goal.t > .3) { const d = Math.hypot(goal.x - hero.x, goal.z - hero.z); if (d > goal.d - .15) goal = null; else { goal.t = 0; goal.d = d; } } }
+  if (ui.open !== 'menu') { if (fireHeld) cast('ppm'); for (const k in KEYS) if (keys.has(k)) cast(k); }
+  hero.animate(dt, P, (x, z, k) => { snd.step(k); for (let i = 0; i < 4; i++) fx.emit(x, .06, z, rnd(-1, 1), rnd(.2, .9), rnd(-1, 1), .1, .12, .11, rnd(.25, .5), rnd(.2, .45), .4); });
+  hero.show(G.vit.life > 0); if ((flowT -= dt) < 0) { flowT = .25; world.updateFlow(hero.x, hero.z); }
+  updateSkills(dt); updateMonsters(dt); runStep(dt);
+  const due = G.jobs.filter(j => (j.t -= dt) <= 0); if (due.length) { G.jobs = G.jobs.filter(j => j.t > 0); for (const j of due) j.f(); }
+  for (const b of bells) { b.vx += (-b.ax * 26 - b.vx * .9) * dt; b.vz += (-b.az * 26 - b.vz * .9) * dt; b.ax += b.vx * dt * .35; b.az += b.vz * dt * .35; b.sw.rotation.set(-(b.ax * R2 + b.az * R2), 0, b.ax * R2 - b.az * R2); }
+  if (Math.random() < dt * 22) fx.emit(hero.x + rnd(-15, 15), rnd(-3, 1), hero.z + rnd(-15, 15), rnd(-.6, .6), rnd(.8, 2.4), rnd(-.6, .6), 2, .55, .14, rnd(2, 4), rnd(.06, .14), .15);
+  for (const t of world.torches) if (Math.random() < dt * 28) fx.emit(t.x + rnd(-.2, .2), 1.2, t.z + rnd(-.2, .2), rnd(-.2, .2), rnd(.8, 2), rnd(-.2, .2), 1.5, rnd(.35, .6), .08, rnd(.35, .8), rnd(.25, .6), 1);
+  world.torches.sort((a, b) => Math.hypot(a.x - hero.x, a.z - hero.z) - Math.hypot(b.x - hero.x, b.z - hero.z));
+  torchLights.forEach((l, i) => { const t = world.torches[i]; if (!t) return; l.position.set(t.x, 1.9, t.z); l.intensity = 26 + Math.sin(fx.t * 11 + t.s) * 4 + Math.sin(fx.t * 23 + t.s * 2) * 3; });
+  fx.update(dt); world.lava.material.uniforms.t.value = fx.t; world.lava.position.set(focus.x, -8, focus.z);
+  const ax = clamp(aim.x - hero.x, -14, 14), az = clamp(aim.z - hero.z, -14, 14);
+  focus.x = damp(focus.x, hero.x + hero.vx * P.lead + ax * P.peek, P.camLag, dt); focus.z = damp(focus.z, hero.z + hero.vz * P.lead + az * P.peek, P.camLag, dt);
+  zoomNow = damp(zoomNow, zoom, 9, dt); shake = damp(shake, 0, 9, dt);
+  camera.position.set(focus.x + zoomNow * .42, zoomNow * .8 + .8, focus.z + zoomNow * .42); camera.lookAt(focus.x, .8, focus.z);
+  camera.position.x += Math.sin(fx.t * 71) * shake * .5; camera.position.y += Math.sin(fx.t * 93) * shake * .5; camera.updateMatrixWorld();
+  if (shownRes !== P.res) resize(); scene.fog.near = zoomNow + 3; scene.fog.far = zoomNow * 1.4 + 22; hurtFx = damp(hurtFx, 0, 4, dt); grade.uniforms.h.value = hurtFx + (G.vit.life < G.vit.maxLife * .3 ? .35 + Math.sin(fx.t * 5) * .12 : 0);
+}
+for (let i = 0; i < 150; i++) hero.animate(1 / 60, P, () => {}); // uloz tkaniny przed pierwsza klatka
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame); const real = (now - last) / 1000; last = now; if (real <= 0) return;
+  const dt = Math.min(real, .05); if (!G.paused) update(dt); updateLoot(G.paused ? 0 : dt); ui.hud(G.paused ? 0 : dt); composer.render();
+}
+requestAnimationFrame(frame);
+window.gra = { get hero() { return hero; }, composer, renderer, mouse, camera, world, P, G, S, keys, bells, update, spawn, hurt, cast, cds, dash, ui, drops, take, dropItem, recalc, fx, load };
+ui.show('menu');
