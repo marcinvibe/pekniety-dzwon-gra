@@ -12,15 +12,21 @@ Potem otwórz http://localhost:8791. Three.js i fonty ładują się z CDN, więc
 
 ## Plansze i bramy
 
-Każda plansza to wylosowana mapa z celem: przebić się do bramy, obronić dzwon, zniszczyć trzy piece, przetrwać 60 sekund albo dopaść skarbnika. Po osiągnięciu celu otwierają się trzy bramy. Każda pokazuje następny cel, utrudnienia i nagrodę, a im trudniej, tym lepsza nagroda. Nieudana obrona dzwonu lub pościg zabiera tylko nagrodę. Mapa i strzałka prowadzą do celu. Ziarno planszy jest w zapisie.
+Każda plansza to wylosowana mapa z celem: przebić się do bramy, obronić dzwon, zniszczyć trzy piece, przetrwać 60 sekund, dopaść skarbnika, rozpalić trzy znicze, odprowadzić wózek, upolować trzy cele albo zebrać odłamki. Po osiągnięciu celu otwierają się trzy bramy. Każda pokazuje następny cel, utrudnienia i nagrodę, a im trudniej, tym lepsza nagroda. Nieudana obrona dzwonu lub wózka albo nieudany pościg zabiera tylko nagrodę. Mapa i strzałka prowadzą do celu. Ziarno planszy jest w zapisie.
 
 ## Umiejętności
 
 Graf postaci to węzły połączone kablami. Klawisz lub zdarzenie wysyła impuls, umiejętność go odbiera i sama wysyła impulsy przy trafieniu, krytyku, zabiciu i końcu. Wspomagacze wpina się w gniazdo "Wspomaganie", także jeden za drugim. Liczba węzłów i połączeń nie ma limitu. Łańcuch wygasa po 9 ogniwach, a pula impulsów w `skills.js` pilnuje płynności w pętlach.
 
+Tagi (Pocisk, Skoki, Obszar itd.) mówią, które wspomagacze działają na umiejętność. Reguły są na końcu `graph.js` i muszą zgadzać się z tym, co forma umiejętności czyta w `skills.js`.
+
+Unikalne węzły rzadko wypadają z potworów, bossów i skrzyń. W układzie można użyć tylu, ile się znalazło (`S.nodes`).
+
 ## Przedmioty, skrzynia i pył
 
-Założone przedmioty zmieniają wygląd postaci. Skrzynia na początku każdej planszy (F) mieści 60 przedmiotów, osobno dla każdej postaci. Każdy przedmiot można rozłożyć na pył (prawy przycisk), a za pył wylosować nowy.
+Założone przedmioty zmieniają wygląd postaci. Skrzynia na początku każdej planszy (F) mieści 60 przedmiotów, osobno dla każdej postaci. Każdy przedmiot można rozłożyć na pył (prawy przycisk), a za pył wylosować nowy. Wyszukiwarka czyta nazwy i opisy.
+
+Zakładka Kolekcja ma stałe miejsce na każdy unikat i część zestawu, z postępem zbierania (`S.vault`, `S.found`). Cały zestaw daje efekt wokół postaci (`fx` w `SETS`, rysuje go `aura.js`).
 
 ## Ustawienia
 
@@ -36,6 +42,7 @@ Esc, potem „Ustawienia”, albo przycisk w menu głównym: obraz, kamera i ruc
 - `js/nodeart.js`: modele 3D węzłów
 - `js/items.js`, `models.js`, `loot.js`: przedmioty, ich modele i ikony, łupy
 - `js/outfit.js`: wygląd postaci z założonych przedmiotów i podgląd 3D w ekwipunku
+- `js/aura.js`: efekty za cały zestaw
 - `js/sound.js`: dźwięki liczone przy starcie i pogłos
 - `retro.css`: wygląd interfejsu
 - `js/state.js`: postacie, zapis, kod postaci

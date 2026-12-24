@@ -8,11 +8,11 @@ import { rnd, glow, lam, TAU, damp } from './util.js';
 
 const EL = { ogień: { c: 0xff9a30, t: '#ffb070', p: [2, .7, .15] }, zimno: { c: 0x86dcff, t: '#a8ecff', p: [.5, 1.2, 1.8] }, burza: { c: 0xb49cff, t: '#d9c8ff', p: [1.1, .9, 2] }, fizyczne: { c: 0xe8dcc4, t: '#ffe8c8', p: [1.2, 1, .7] } };
 export const cds = {}, dash = { n: 1, t: 0 };
-let N = {}, outs = {}, heads = {}, pending = null, combo = 0, comboT = 0, tick3 = 0, low2 = 0, tokens = 40, gcd = 0;
+let N = {}, outs = {}, heads = {}, pending = null, combo = 0, comboT = 0, tick3 = 0, low2 = 0, bar2 = 0, tokens = 40, gcd = 0;
 const queue = [], mem = {}, live = []; // live: wszystko, co lata, krazy albo lezy na ziemi
 
 // --- Kompilacja grafu: dla kazdej umiejetnosci zbieramy wspomagacze z calego kabla
-const FLAG = new Set(['ring', 'back', 'ret', 'homing', 'cursor', 'wild', 'pull']), INT = new Set(['proj', 'chain', 'pierce', 'fork', 'split', 'echo', 'wave', 'heal', 'manaHit']);
+const FLAG = new Set(['ring', 'back', 'ret', 'homing', 'cursor', 'wild', 'pull', 'blood']), INT = new Set(['proj', 'chain', 'pierce', 'fork', 'split', 'echo', 'wave', 'heal', 'manaHit']);
 export const rankVal = (k, v, lv) => typeof v !== 'number' || FLAG.has(k) || v < 0 || k === 'delay' ? v : INT.has(k) ? v + Math.floor((lv - 1) / 2) : Math.round(v * (1 + .2 * (lv - 1)) * 10) / 10;
 const costOf = (st, s, extra = 0, cut = 0) => s.mana * st.costMul * (1 + extra / 100) * Math.max(.1, 1 + (st.cost + cut) / 100);
 export function compile() {
@@ -22,7 +22,7 @@ export function compile() {
     const s = SKILLS[n.id_ = n.type.split(':')[1]], st = { more: 1, costMul: 1, el: s.el, sups: [], costs: [] }; for (const k in STAT) if (!(k in st)) st[k] = 0; for (const k in s.base || {}) st[k] += s.base[k];
     const seen = new Set(), walk = i => { for (const u of ups[i] || []) if (!seen.has(u)) { seen.add(u); const v = SUP[N[u].type.split(':')[1]], lv = N[u].lv; st.sups.push(v[0]); for (const k in v[2]) { const x = rankVal(k, v[2][k], lv); if (k === 'more') st.more *= 1 + x / 100; else if (k === 'el') st.el = x; else st[k] += x; } st.costMul *= 1 + v[3] / 100; st.costs.push([v[0], v[3], v[2].cost || 0, v[2].cd ? rankVal('cd', v[2].cd, lv) : 0]); walk(u); } }; walk(+id);
     for (const k in STAT) if (k !== 'more' && k !== 'el') st[k] += mod(n.id_ + '.' + k); st.lvl += n.lv - 1 + mod('all.lvl'); st.area += mod('all.area'); n.st = st; n.s = s;
-    st.A = Math.sqrt(Math.max(.15, 1 + st.area / 100)); st.cost_ = costOf(st, s); st.cd_ = s.cd / (1 + Math.max(-60, mod('cdr') + st.cd) / 100);
+    st.A = Math.sqrt(Math.max(.15, 1 + st.area / 100)); st.cost_ = costOf(st, s); st.life_ = st.blood ? st.cost_ * .6 : 0; if (st.blood) st.cost_ = 0; st.cd_ = s.cd / (1 + Math.max(-60, mod('cdr') + st.cd) / 100);
     st.power = power() * s.k * (1 + .06 * st.lvl) * Math.max(.1, 1 + (st.dmg + mod('all.dmg') + mod('el.' + st.el)) / 100) * st.more;
   }
   for (const id in N) if (N[id].k === 'key') { const set = new Set(), done = new Set(), go = i => { for (const t of outs[i + 'cast'] || []) { if (N[t].k === 'skill') set.add(t); else if (!done.has(t)) { done.add(t); go(t); } } }; go(id); heads[id] = [...set]; }
@@ -31,9 +31,9 @@ G.compile = compile;
 export const nodeOf = id => N[id];
 // Koszty do pokazania w edytorze. Klawisz placi za wszystkie swoje umiejetnosci naraz
 export const beat = () => G.P.castRate / speed();
-export const costWith = (id, sup) => costOf(N[id].st, N[id].s, SUP[sup][3], SUP[sup][2].cost || 0);
+export const costWith = (id, sup) => N[id].st.blood ? 0 : costOf(N[id].st, N[id].s, SUP[sup][3], SUP[sup][2].cost || 0);
 export const onKey = id => Object.keys(heads).some(k => heads[k].includes(String(id)) || heads[k].includes(+id));
-export function keyCost(code) { const h = [...new Set(Object.values(N).filter(n => n.type === 'key:' + code).flatMap(n => heads[n.id] || []))]; return { heads: h, cost: h.reduce((a, i) => a + N[i].st.cost_, 0), cd: h.length ? Math.max(beat(), ...h.map(i => N[i].st.cd_)) : 0, ready: h.filter(i => !(cds[i] > 0)).reduce((a, i) => a + N[i].st.cost_, 0) }; }
+export function keyCost(code) { const h = [...new Set(Object.values(N).filter(n => n.type === 'key:' + code).flatMap(n => heads[n.id] || []))]; return { heads: h, cost: h.reduce((a, i) => a + N[i].st.cost_, 0), life: h.reduce((a, i) => a + N[i].st.life_, 0), cd: h.length ? Math.max(beat(), ...h.map(i => N[i].st.cd_)) : 0, ready: h.filter(i => !(cds[i] > 0)).reduce((a, i) => a + N[i].st.cost_, 0) }; }
 export const bar = () => Object.values(N).filter(n => n.k === 'key').map(n => ({ code: n.type.split(':')[1], heads: heads[n.id] || [], st: h => N[h].st })).filter(b => b.heads.length);
 
 // --- Impulsy. Nie ma limitu wezlow ani polaczen; pula tylko pilnuje, zeby petla nie zawiesila gry
@@ -48,10 +48,16 @@ function exec(id, c) {
     case 'chance': if (Math.random() < .5) go(c); break; case 'third': if (++m.n % 3 === 0) go(c); break; case 'wait': G.later(.5, () => go(c)); break; case 'twice': go(c); G.later(.12, () => go(c)); break;
     case 'random': { const l = outs[id + 'cast']; if (l) queue.push([l[Math.floor(rnd(l.length))], c]); break; } case 'once': if (G.time - m.t >= 1) { m.t = G.time; go(c); } break; case 'amp': go({ ...c, e: c.e * 1.25 }); break;
     case 'near': { const e = nearest(c.x, c.z, 14, c.skip); go(e ? { ...c, a: Math.atan2(e.z - c.z, e.x - c.x), tx: e.x, tz: e.z } : c); break; } case 'home': go({ ...c, x: G.hero.x, z: G.hero.z, a: Math.atan2(c.tz - G.hero.z, c.tx - G.hero.x), me: true }); break;
+    case 'well': if (G.time - m.t >= .5) { m.t = G.time; mana(3); } go(c); break; case 'spend': if (G.vit.mana >= 5) { G.vit.mana -= 5; go({ ...c, e: c.e * 1.4 }); } else go(c); break;
+    case 'uTen': if (++m.n % 10 === 0) for (const k in N) if (N[k].k === 'key') emit(k, 'cast', { ...c, dep: c.dep + 1, allow: null }); break; case 'uLoop': if (G.time - m.t >= 1.5) { m.t = G.time; go({ ...c, e: Math.max(1, c.e), dep: Math.min(1, c.dep) }); } break;
+    case 'uSplit': { const d = Math.hypot(c.tx - c.x, c.tz - c.z) || 1; for (const o of [-.5, 0, .5]) go({ ...c, a: c.a + o, tx: c.x + Math.cos(c.a + o) * d, tz: c.z + Math.sin(c.a + o) * d }); break; }
+    case 'uStar': { const s = new Set(c.skip || []); let e, i = 0; while (i++ < 4 && (e = nearest(c.x, c.z, 14, s))) { s.add(e); go({ ...c, a: Math.atan2(e.z - c.z, e.x - c.x), tx: e.x, tz: e.z }); } break; }
     case 'turn': go({ ...c, a: c.a + Math.PI, tx: 2 * c.x - c.tx, tz: 2 * c.z - c.tz }); break; case 'spot': go({ ...c, x: G.aim.x, z: G.aim.z, tx: G.aim.x, tz: G.aim.z, me: false }); break;
   }
 }
+const mana = v => { G.vit.mana = Math.min(G.vit.maxMana, G.vit.mana + v); };
 function use(n, id, c) {
+  if (n.st.surge) { const v = G.vit; v.surge = v.surgeT > 0 ? Math.max(v.surge, n.st.surge) : n.st.surge; v.surgeT = 4; }
   const st = n.st, go = q => { const f = FORM[n.s.form]; f(n, id, q); if (st.back) f(n, id, { ...q, a: q.a + Math.PI, tx: 2 * q.x - q.tx, tz: 2 * q.z - q.tz }); };
   if (st.cursor && c.dep < 1) c = { ...c, x: c.tx, z: c.tz, me: false };
   for (let i = 0; i <= st.echo; i++) { const t = st.delay + i * .24; if (t) G.later(t, () => G.vit.life > 0 && go(c)); else go(c); }
@@ -61,14 +67,14 @@ function deal(n, id, e, k, c, kx = 0, kz = 0) {
   if (e.dead) return; const st = n.st; let d = st.power * k * c.e; const px = e.x, pz = e.z;
   if (st.exec && e.hp < e.max * .35) d *= 1 + st.exec / 100; if (st.first && e.hp >= e.max) d *= 1 + st.first / 100; if (st.big && (e.elite || e.T.boss)) d *= 1 + st.big / 100; if (st.shatter && e.frozen > 0) d *= 1 + st.shatter / 100; if (st.wild) d *= rnd(.4, 2.2);
   const hp = e.max, dot = Math.max(st.burn, st.bleed), r = hurt(e, d, { color: EL[st.el].t, crit: st.crit, critd: st.critd, kx: kx * (2 + st.knock), kz: kz * (2 + st.knock), freeze: st.freeze, chill: st.chill, stun: st.stun, ...(dot ? { burn: st.power * k * c.e * dot / 100, bleed: st.bleed > st.burn } : {}) }); if (!r) return;
-  if (st.heal) G.heal(st.heal); if (st.manaHit) G.vit.mana = Math.min(G.vit.maxMana, G.vit.mana + st.manaHit); if (st.shield) G.vit.shield = Math.min(G.vit.maxLife * .6, G.vit.shield + st.shield);
+  if (st.heal) G.heal(st.heal); if (st.manaHit) mana(st.manaHit); if (st.manaKill && r.dead) mana(st.manaKill); if (st.manaCrit && r.crit) mana(st.manaCrit); if (st.shield) G.vit.shield = Math.min(G.vit.maxLife * .6, G.vit.shield + st.shield);
   if (r.dead && st.corpse) { G.fx.explode(px, .6, pz, .6); for (const q of inR(px, pz, 2.4)) hurt(q, hp * st.corpse / 100, { color: '#ff7a6a' }); }
   if (c.dep >= 9) return; const ev = (outs[id + 'hit'] ? 1 : 0) + (r.crit && outs[id + 'crit'] ? 2 : 0) + (r.dead && outs[id + 'kill'] ? 4 : 0); if (!ev) return;
   const skip = new Set([e]), t = nearest(px, pz, 11, skip), q = { x: px, z: pz, a: t ? Math.atan2(t.z - pz, t.x - px) : c.a, tx: t ? t.x : px, tz: t ? t.z : pz, e: c.e * .65, dep: c.dep + 1, skip }; if (ev & 1) emit(id, 'hit', q); if (ev & 2) emit(id, 'crit', q); if (ev & 4) emit(id, 'kill', q);
 }
 function done(n, id, x, z, c, k = 1) {
   const st = n.st; if (st.ground) live.push({ f: 'zone', n, id, x, z, r: 1.7 * st.A, t: 3, tick: 0, k: st.ground / 200, c: { ...c, dep: 9 }, quiet: true }); if (st.blast) { boom(n, x, z, 2.4 * st.A); for (const e of inR(x, z, 2.4 * st.A)) deal(n, id, e, st.blast / 100 * k, { ...c, dep: 9 }); }
-  if (c.dep < 9 && outs[id + 'end']) emit(id, 'end', { ...c, x, z, e: c.e * .65, dep: c.dep + 1, me: false });
+  if (c.dep < 9 && outs[id + 'end']) emit(id, 'end', { ...c, x, z, e: c.e * .65, dep: c.dep + 1, me: false, allow: null });
 }
 const inR = (x, z, r) => G.enemies.filter(e => !e.dead && Math.hypot(e.x - x, e.z - z) < r + e.r);
 const hitR = (n, id, x, z, r, k, c, seen) => { const l = inR(x, z, r); for (const e of l) { if (seen) { if (seen.has(e)) continue; seen.add(e); } const d = Math.hypot(e.x - x, e.z - z) || 1, s = n.st.pull ? -2.2 : 1; deal(n, id, e, k, c, (e.x - x) / d * s, (e.z - z) / d * s); } return l.length; };
@@ -83,7 +89,7 @@ const put = (g, m, x, y, z) => { const o = new THREE.Mesh(g, m); o.position.set(
 function shot(n, id, c, x, z, a, o = {}) {
   if (live.length > 300) return; const st = n.st, sk = n.type.split(':')[1], look = o.look || (sk === 'toss' ? 'axe' : sk === 'icicle' ? 'ice' : 'ball'), v = (n.s.v || 1) * G.P.ball * Math.max(.2, 1 + st.speed / 100);
   const m = put(look === 'axe' ? axeG : look === 'ice' ? iceG : look === 'arc' ? arcG : ballG, look === 'axe' ? steel : mat(st.el), x, 1.15, z), s = (o.s || 1) * (look === 'ball' ? Math.min(2, st.A) : 1); m.scale.setScalar(s); m.rotation.y = look === 'arc' ? Math.PI / 2 - a : Math.PI / 2 - a;
-  live.push({ f: 'shot', n, id, c, m, look, dx: Math.cos(a), dz: Math.sin(a), v, r: (n.s.r || 0) * st.A * (o.s || 1), t: (o.life || (look === 'axe' ? .5 : 1.3)) * (1 + st.range / 100), k: o.k || 1, pierce: o.small ? 0 : st.pierce, chain: o.small ? 0 : st.chain, fork: o.small ? 0 : st.fork, split: o.small ? 0 : st.split, ret: o.small ? 0 : st.ret, small: o.small, seen: new Set(o.seen || c.skip || []) });
+  live.push({ f: 'shot', n, id, c, m, look, dx: Math.cos(a), dz: Math.sin(a), v, r: (n.s.r || 0) * st.A * (o.s || 1), t: (o.life || (look === 'axe' ? .5 : 1.3)) * (1 + st.range / 100), k: o.k || 1, pierce: o.small ? 0 : st.pierce, chain: o.small ? 0 : st.chain, fork: o.small ? 0 : st.fork, split: o.small ? 0 : st.split, ret: o.small || !st.ret ? 0 : 1, small: o.small, seen: new Set(o.seen || c.skip || []) });
 }
 const fanOut = (st, n, sp, f) => { const m = n + st.proj; for (let i = 0; i < m; i++) f(st.ring ? i / m * TAU : (i - (m - 1) / 2) * sp, i); };
 const FORM = {
@@ -129,8 +135,9 @@ const STEP = {
     if (foe) { q.seen.add(foe); if (q.r) { boom(n, p.x, p.z, q.r); hitR(n, id, p.x, p.z, q.r, q.k, c); } else { deal(n, id, foe, q.k, c, q.dx, q.dz); sparks(st.el, p.x, 1, p.z, 6); }
       if (q.fork > 0) { q.fork--; for (const o of [-.6, .6]) shot(n, id, c, p.x, p.z, Math.atan2(q.dz, q.dx) + o, { small: true, s: .75, k: q.k * .7, seen: q.seen, look: q.look }); }
       if (q.pierce > 0 || q.look === 'arc' || q.ret === 2) { q.pierce--; return false; } if (q.chain > 0) { const t = nearest(p.x, p.z, 8, q.seen); if (t) { q.chain--; const d = Math.hypot(t.x - p.x, t.z - p.z) || 1; q.dx = (t.x - p.x) / d; q.dz = (t.z - p.z) / d; q.t = Math.max(q.t, .8); return false; } } }
-    if (!foe && !wall && q.t > 0) return false; if (q.ret === 1 || q.ret > 2) { q.ret = 2; q.seen = new Set(); return false; }
-    if (!foe && q.r && G.world.tile(p.x, p.z)) { boom(n, p.x, p.z, q.r); hitR(n, id, p.x, p.z, q.r, q.k, c); } for (let i = 0; i < q.split; i++) shot(n, id, c, p.x, p.z, i / q.split * TAU + q.t, { small: true, s: .55, k: .4, life: .5, seen: foe ? [foe] : [], look: q.look }); if (!q.small) done(n, id, p.x, p.z, c); return true;
+    if (!foe && !wall && q.t > 0) return false; const burst = () => { for (let i = 0; i < q.split; i++) shot(n, id, c, p.x, p.z, i / q.split * TAU + q.t, { small: true, s: .55, k: .4, life: .5, seen: foe ? [foe] : [], look: q.look }); if (!q.small) done(n, id, p.x, p.z, c); };
+    if (q.ret === 1) { q.ret = 2; q.seen = new Set(); burst(); return false; } // koniec lotu wypada w miejscu zawrotu
+    if (!foe && q.r && G.world.tile(p.x, p.z)) { boom(n, p.x, p.z, q.r); hitR(n, id, p.x, p.z, q.r, q.k, c); } burst(); return true;
   },
   fall(q, dt) { q.t += dt; if (q.t < 0) return false; if (!q.m) { q.m = put(q.anv ? anvilG : rockG, q.anv ? steel : mat(q.n.st.el), 0, 20, 0); G.fx.ring(q.x, q.z, q.r, .5, EL[q.n.st.el].c, 1); } const u = q.t / .5; if (u >= 1) { boom(q.n, q.x, q.z, q.r * 1.1); hitR(q.n, q.id, q.x, q.z, q.r, 1, q.c); done(q.n, q.id, q.x, q.z, q.c); return true; } q.m.position.set(q.x + (1 - u) * 3, (1 - u) * 13, q.z - (1 - u) * 2); q.m.rotation.x += dt * 6; return false; },
   spin(q, dt) { const st = q.n.st, h = G.hero, R = q.n.s.r * st.A * (1 + st.range / 200); if (q.own) { q.x = h.x; q.z = h.z; q.a = -h.spinA; } else q.a += dt * 20; q.t -= dt; q.tick -= dt; q.wt -= dt; if (st.pull) for (const e of inR(q.x, q.z, R + 3)) { const d = Math.hypot(e.x - q.x, e.z - q.z); if (d > 1.4 && !e.T.boss) G.world.move(e, (q.x - e.x) / d * 5 * dt, (q.z - e.z) / d * 5 * dt, .4); }
@@ -153,6 +160,8 @@ export function cast(code) {
   if (G.jam[code] > 0) { if (sayJam < G.time) { sayJam = G.time + 1.5; G.ui.say('Ten klawisz jest zagłuszony'); } return; }
   if (pending || gcd > 0 || G.vit.life <= 0 || G.hero.spinT > 0) return; let want = [], ks = []; for (const id in N) if (N[id].type === 'key:' + code && heads[id].length) { const r = heads[id].filter(h => !(cds[h] > 0)); if (r.length) { ks.push(id); want.push(...r); } } if (!want.length) return; want = [...new Set(want)];
   const c = want.reduce((a, h) => a + N[h].st.cost_, 0); if (G.vit.mana < c) { const ok = want.filter(h => N[h].st.cost_ <= .01); if (!ok.length) { G.ui.noMana(); return; } want = ok; } else G.vit.mana -= c;
+  want = want.filter(h => { const l = N[h].st.life_; if (!l) return true; if (G.vit.life <= l + 1) return false; G.vit.life -= l; return true; }); if (!want.length) { G.ui.say('Za mało życia'); return; }
+  for (const h of want) if (N[h].st.free && N[h].st.cost_ > .05 && Math.random() * 100 < Math.min(80, N[h].st.free)) { mana(N[h].st.cost_); G.ui.number(G.hero.x, 2.5, G.hero.z, 'Gratis', false, '#9fd4ff'); }
   gcd = G.P.castRate / speed(); for (const h of want) cds[h] = Math.max(gcd, N[h].st.cd_); const f = N[want[0]].s.form; G.hero.over = f === 'nova' || f === 'rain' || f === 'line' || f === 'slash' && G.hero.kind === 'hammer'; G.hero.cast = Math.max(0, .13 - .13 / speed()); pending = { ks, want };
 }
 export const maxDash = () => 1 + mod('dash.charges'); export const dashCd = () => 2.2 / (1 + (mod('cdr') + mod('dash.cd')) / 100);
@@ -169,6 +178,7 @@ export function updateSkills(dt) {
   const { hero, fx } = G; gcd -= dt; for (const k in cds) cds[k] -= dt; for (const k in G.jam) if ((G.jam[k] -= dt) <= 0) delete G.jam[k]; if ((comboT -= dt) <= 0) combo = 0;
   if (pending && hero.cast >= .13) { const p = pending; pending = null; if (hero.war) hand.set(hero.x, 1.2, hero.z); else hero.castHand(hand); const c = { ...here(), x: hand.x, z: hand.z, me: true, allow: new Set(p.want) }, d = Math.hypot(c.tx - hero.x, c.tz - hero.z); if (!hero.war && d > 1.6) c.a = Math.atan2(c.tz - hand.z, c.tx - hand.x); if (['nova', 'spin', 'orbit'].includes(N[p.want[0]]?.s.form)) { c.x = hero.x; c.z = hero.z; } for (const k of p.ks) emit(k, 'cast', c); if (!hero.war && hero.dashT <= 0) { hero.vx -= Math.cos(c.a) * .6; hero.vz -= Math.sin(c.a) * .6; } }
   if ((tick3 += dt) > 3) { tick3 = 0; if (G.enemies.some(e => !e.asleep)) event('tick'); } if ((low2 += dt) > 2 && G.vit.life > 0 && G.vit.life < G.vit.maxLife * .35) { low2 = 0; event('low'); }
+  if ((bar2 += dt) > 2) { const q = G.vit.mana / G.vit.maxMana; if (G.enemies.some(e => !e.asleep) && (q > .99 || q < .25)) { bar2 = 0; event(q > .5 ? 'full' : 'empty'); } }
   tokens = Math.min(40, tokens + dt * 260 * Math.max(0, 1 - live.length / 260)); let m = queue.length; while (m-- > 0 && tokens >= 1) { const [id, c] = queue.shift(); if (c.dep) tokens--; exec(id, c); if (live.length > 260) tokens = 0; } if (queue.length > 400) queue.splice(0, queue.length - 400);
   if (dash.n < maxDash()) { dash.t += dt; if (dash.t >= dashCd()) { dash.t = 0; dash.n++; } } else { dash.t = 0; dash.n = maxDash(); }
   if (hero.dashT > 0) { for (let i = 0; i < 4; i++) fx.emit(hero.x + rnd(-.3, .3), rnd(.2, 1.8), hero.z + rnd(-.3, .3), 0, rnd(.5), 0, .3, 1.2, 1, rnd(.25, .5), rnd(.2, .5), .5); const k = mod('dash.hit'); if (k) for (const e of inR(hero.x, hero.z, 1.1)) if (!dash.seen.has(e)) { dash.seen.add(e); hurt(e, plain(k), { color: '#a8ecff', stun: .3 }); } }

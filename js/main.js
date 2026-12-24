@@ -6,7 +6,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { clamp, damp, rnd, TAU, GRID, smoothTex } from './util.js';
 import { initWorldMaterials } from './world.js';
 import { buildArena } from './arena.js';
-import { buildStage, arenaStage, dropStage, updateStage, nearGate, bossOf } from './stage.js';
+import { stageKill, buildStage, arenaStage, dropStage, updateStage, nearGate, bossOf } from './stage.js';
 import { makeItem } from './items.js';
 import { Hero } from './hero.js';
 import { Fx } from './fx.js';
@@ -19,6 +19,7 @@ import { cast, doDash, updateSkills, clearSkills, event, cds, dash, load } from 
 import { rollDrops, sweep, updateLoot, clearLoot, take, takeNear, drops, dropItem, BAG } from './loot.js';
 import { itemModel } from './models.js';
 import { dress } from './outfit.js';
+import { root as auraRoot, wearAura, tickAura } from './aura.js';
 import { editorKey } from './editor.js';
 import { ui } from './ui.js';
 
@@ -114,7 +115,7 @@ const wish = { x: 0, z: 0 }, focus = new THREE.Vector3(0, 0, 0), R2 = Math.SQRT1
 Object.assign(G, { stash: first.stash, hero, fx, snd, scene, camera, P, aim, wish, ui, paused: false, shake: v => { shake = Math.max(shake, v); }, goal: g => { goal = g; }, press: s => { snd.start(); if (s === 'dash') dashWant = .14; else cast(s); } });
 G.run = IDLE(); recalc();
 // Caly ekwipunek jest widoczny na postaci
-G.gear = () => { const w = S.cls === 'war', it = S.eq.wand || { kind: w ? 'sword' : 'wand', tier: 0, rar: 0 }, m = itemModel(it, w), o = S.eq.off && itemModel(S.eq.off, w); m.userData.kind = it.kind; if (o) o.userData.kind = S.eq.off.kind; G.hero.equip(m, o); dress(G.hero, S.eq); };
+G.gear = () => { const w = S.cls === 'war', it = S.eq.wand || { kind: w ? 'sword' : 'wand', tier: 0, rar: 0 }, m = itemModel(it, w), o = S.eq.off && itemModel(S.eq.off, w); m.userData.kind = it.kind; if (o) o.userData.kind = S.eq.off.kind; G.hero.equip(m, o); dress(G.hero, S.eq); wearAura(ui.open === 'inv'); };
 G.gear();
 const store = () => { const r = G.run; S.run = r.wave ? { wave: r.wave, seed: r.seed, goal: r.goal, trials: r.trials, reward: r.reward, gift: r.gift, done: r.done, kills: r.kills, time: r.time, flask: G.vit.flask, boons: r.boons.map(b => b[0]) } : null; saveHero(); };
 function wipe() { clearMonsters(); clearSkills(); clearLoot(); fx.clear(); G.jobs.length = 0; release(); dashWant = 0; }
@@ -136,7 +137,7 @@ function startStage(o = { goal: 'przebij', trials: [], reward: null }) {
 }
 // Cel osiagniety albo stracony: nagroda i otwarte bramy
 G.done = ok => {
-  const r = G.run; r.state = 'clear'; r.done = true; S.best = Math.max(S.best, r.wave); snd.bell(.7); let t = ok ? r.goal === 'boss' ? 'Boss pokonany' : 'Cel osiągnięty' : r.goal === 'dzwon' ? 'Dzwon rozbity, nagroda przepadła' : 'Skarbnik uciekł, nagroda przepadła';
+  const r = G.run; r.state = 'clear'; r.done = true; S.best = Math.max(S.best, r.wave); snd.bell(.7); let t = ok ? r.goal === 'boss' ? 'Boss pokonany' : 'Cel osiągnięty' : r.goal === 'dzwon' ? 'Dzwon rozbity, nagroda przepadła' : r.goal === 'wozek' ? 'Wózek rozbity, nagroda przepadła' : 'Skarbnik uciekł, nagroda przepadła';
   if (ok && r.reward) {
     const n = r.trials.length, lvl = r.wave + Math.floor(S.lvl / 3); t += `: ${REWARDS[r.reward].toLowerCase()}`;
     if (r.reward === 'pyl') { const d = dustFor(r.wave, n); S.dust += d; t += ` +${d}`; snd.loot(1); } if (r.reward === 'wezel') { S.pts++; snd.level(); } if (r.reward === 'dar') { r.gift = true; t += ' przy bramie'; }
@@ -148,7 +149,7 @@ G.enter = g => { if (!g || ui.open || G.run.state !== 'clear') return; const r =
 G.next = () => { const g = nearGate(G.level); if (g) G.enter(g); };
 G.restart = () => { ui.show(null); wipe(); G.run = IDLE(); recalc(); Object.assign(G.vit, { life: G.vit.maxLife, mana: S.cls === 'war' ? 0 : G.vit.maxMana, shield: 0, safe: 1, haste: 0, flask: 3, charge: 0 }); startStage(); };
 G.killed = e => {
-  const r = G.run, v = G.vit; r.kills++; snd.crush(e.T.boss || e.T.still || e.type === 'brute'); if (r.state === 'play' && G.trial('wybuch') && !e.T.boss && !e.T.still && e.type !== 'bomb' && e.type !== 'swarm' && G.jobs.length < 40) danger(e.x, e.z, 2, .95, 9 * 1.1 ** (r.wave - 1)); rollDrops(e); event('kill', { x: e.x, z: e.z }); G.heal(mod('leech')); v.charge += e.T.boss ? 2 : e.elite ? .4 : e.type === 'swarm' ? .015 : .055; while (v.charge >= 1) { v.charge--; if (v.flask < 3) v.flask++; } if (v.flask >= 3) v.charge = 0;
+  const r = G.run, v = G.vit; r.kills++; snd.crush(e.T.boss || e.T.still || e.type === 'brute'); if (r.state === 'play' && G.trial('wybuch') && !e.T.boss && !e.T.still && e.type !== 'bomb' && e.type !== 'swarm' && G.jobs.length < 40) danger(e.x, e.z, 2, .95, 9 * 1.1 ** (r.wave - 1)); rollDrops(e); stageKill(e); event('kill', { x: e.x, z: e.z }); G.heal(mod('leech')); v.charge += e.T.boss ? 2 : e.elite ? .4 : e.type === 'swarm' ? .015 : .055; while (v.charge >= 1) { v.charge--; if (v.flask < 3) v.flask++; } if (v.flask >= 3) v.charge = 0;
   S.xp += e.xp * (1 + mod('xp') / 100); let up = false;
   while (S.xp >= need()) { S.xp -= need(); S.lvl++; up = true; } // punkt za kazdy poziom
   if (up) { recalc(); v.life = v.maxLife; if (S.cls !== 'war') v.mana = v.maxMana; snd.level(); fx.ring(hero.x, hero.z, 4, .8, 0xffd080); ui.say(`Poziom ${S.lvl}. Masz punkt na węzły (K)`); for (let i = 0; i < 70; i++) { const a = rnd(TAU); fx.emit(hero.x + Math.cos(a), .1, hero.z + Math.sin(a), 0, rnd(2, 8), 0, 2.4, 1.6, .5, rnd(.5, 1.1), rnd(.1, .3)); } saveHero(); }
@@ -161,7 +162,7 @@ G.hit = (dmg, by) => {
   if (v.life <= 0) { v.life = 0; const r = G.run; r.state = 'dead'; S.best = Math.max(S.best, r.wave); S.run = null; saveHero(); for (let i = 0; i < 4; i++) G.later(i * .12, () => fx.explode(hero.x, 1, hero.z, .7)); G.later(1.3, () => ui.end(r)); }
 };
 function runStep(dt) {
-  const r = G.run, v = G.vit; v.mana = Math.min(v.maxMana, v.mana + (S.cls === 'war' ? 0 : 7 + mod('regen')) * dt); if (S.cls === 'war' && !G.enemies.some(e => !e.asleep)) v.mana = Math.max(0, v.mana - 3 * dt); v.safe -= dt; v.haste -= dt; v.shield = Math.max(0, v.shield - dt * 2);
+  const r = G.run, v = G.vit; v.mana = Math.min(v.maxMana, v.mana + ((S.cls === 'war' ? 0 : 7 + mod('regen')) + (v.surgeT > 0 ? v.surge : 0)) * dt); v.surgeT -= dt; if (S.cls === 'war' && !G.enemies.some(e => !e.asleep)) v.mana = Math.max(0, v.mana - 3 * dt); v.safe -= dt; v.haste -= dt; v.shield = Math.max(0, v.shield - dt * 2);
   if (r.state === 'play') r.time += dt; updateStage(G.level, dt);
 }
 function input() {
@@ -188,7 +189,7 @@ function update(dt) {
   if (ui.open !== 'menu') { if (fireHeld) cast('ppm'); for (const k in KEYS) if (keys.has(k)) cast(k); }
   hero.animate(dt, P, (x, z, k) => { snd.step(k, hero.war); for (let i = 0; i < 4; i++) fx.emit(x, .06, z, rnd(-1, 1), rnd(.2, .9), rnd(-1, 1), .1, .12, .11, rnd(.25, .5), rnd(.2, .45), .4); });
   hero.show(G.vit.life > 0); if ((flowT -= dt) < 0) { flowT = .25; G.world.updateFlow(hero.x, hero.z); G.world.reveal(hero.x, hero.z); }
-  updateSkills(dt); updateMonsters(dt); runStep(dt);
+  tickAura(dt); updateSkills(dt); updateMonsters(dt); runStep(dt);
   const due = G.jobs.filter(j => (j.t -= dt) <= 0); if (due.length) { G.jobs = G.jobs.filter(j => j.t > 0); for (const j of due) j.f(); }
   const world = G.world; for (const b of G.bells) { b.vx += (-b.ax * 26 - b.vx * .9) * dt; b.vz += (-b.az * 26 - b.vz * .9) * dt; b.ax += b.vx * dt * .35; b.az += b.vz * dt * .35; b.sw.rotation.set(-(b.ax * R2 + b.az * R2), 0, b.ax * R2 - b.az * R2); }
   if (Math.random() < dt * 22) fx.emit(hero.x + rnd(-15, 15), rnd(-3, 1), hero.z + rnd(-15, 15), rnd(-.6, .6), rnd(.8, 2.4), rnd(-.6, .6), flame.r * 2, flame.g * 2, flame.b * 2, rnd(2, 4), rnd(.06, .14), .15);
@@ -207,7 +208,7 @@ for (let i = 0; i < 150; i++) hero.animate(1 / 60, P, () => {}); // uloz tkaniny
 let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame); const real = (now - last) / 1000; last = now; if (real <= 0) return;
-  const dt = Math.min(real, .05); if (!G.paused) update(dt); updateLoot(G.paused ? 0 : dt); const stash = G.stash; stash.a = damp(stash.a, ui.open === 'chest' ? 1.7 : 0, 9, dt); stash.lid.rotation.x = -stash.a; ui.hud(G.paused ? 0 : dt); ui.look(dt); composer.render();
+  const dt = Math.min(real, .05); if (!G.paused) update(dt); updateLoot(G.paused ? 0 : dt); const stash = G.stash; stash.a = damp(stash.a, ui.open === 'chest' ? 1.7 : 0, 9, dt); stash.lid.rotation.x = -stash.a; ui.hud(G.paused ? 0 : dt); if (ui.open === 'inv') tickAura(dt, true); ui.look(dt, auraRoot); composer.render();
 }
 requestAnimationFrame(frame);
 window.gra = { get hero() { return hero; }, get world() { return G.world; }, composer, renderer, mouse, camera, P, G, S, keys, startStage, loadStage, update, spawn, hurt, cast, cds, dash, ui, drops, take, dropItem, recalc, fx, load, gfx, applyGfx };
